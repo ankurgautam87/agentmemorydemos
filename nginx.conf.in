@@ -26,8 +26,12 @@ http {
         location = /api/chat { proxy_pass http://agents; }
         location = /api/history { proxy_pass http://@AGENT1@; }
         location = /api/learning { proxy_pass http://@AGENT1@; }
+        location /api/learning/ { proxy_pass http://@AGENT1@; }
         location /api/stores/ { proxy_pass http://@AGENT1@; }
         location = /health { proxy_pass http://@AGENT1@; }
-        location / { index index.html; }
+        location / {
+            index index.html;
+            expires -1;
+        }
     }
 }

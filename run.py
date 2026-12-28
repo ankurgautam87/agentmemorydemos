@@ -55,7 +55,7 @@ def stop(*_):
 def run():
     os.umask(0o077)
     # The local stack owns these endpoints. Other apps may use these variable names.
-    for key in ("DATABASE_URL", "REDIS_URL"):
+    for key in ("DATABASE_URL", "REDIS_URL", "VECTOR_DIR"):
         os.environ.pop(key, None)
     if (ROOT / ".env.local").is_file():
         os.environ.pop("OPENAI_API_KEY", None)

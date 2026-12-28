@@ -38,7 +38,7 @@ def main():
     assert any(e.get("tool")=="inspect_order" for e in a)
     assert any(e["store"]=="orders" and e["data"]["late_minutes"]==30 for e in a)
     b,_=send("Cancel it.")
-    assert b[-1]["data"]["pending"]["number"]==501
+    assert next(e for e in b if e["store"]=="session" and e["op"]=="write")["data"]["pending"]["number"]==501
     assert history()["orders"][-1]["status"]=="Preparing"
     send("Yes, please.")
     assert history()["orders"][-1]["status"]=="Cancelled"
@@ -47,7 +47,9 @@ def main():
     d,_=send("Please reorder the last item I cancelled for my usual delivery time to my work address.")
     assert d[0]["data"]=={}
     assert any(e["store"]=="episodic" and e["op"]=="read" and e["data"] for e in d)
-    draft=d[-1]["data"]["pending"]
+    draft=next(e for e in d if e["store"]=="session" and e["op"]=="write")["data"]["pending"]
+    assert {e["store"] for e in d if e["op"]=="read" and isinstance(e["data"],dict)
+            and e["data"].get("matches")}=={"semantic","episodic"}
     accounts=[e["data"] for e in d if e["store"]=="customers" and e["op"]=="read"]
     assert len(accounts)==1 and accounts[0]["customer_id"]=="C001"
     assert any(e.get("tool")=="draft_order" for e in d)

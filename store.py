@@ -29,9 +29,11 @@ def cache():
 
 
 def initialize():
+    import rag
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(74839901)")
         db.execute((ROOT / "schema.sql").read_text())
+        rag.initialize()  # Serialize first-time WAL setup across all three workers.
         restore_recent_sessions(db,cache())
 
 
@@ -235,4 +237,13 @@ def browse_store(store, token, customers):
         db.execute("SET TRANSACTION READ ONLY")
         if store == "customers":
             return customer_service.directory(db, owners)
-        return db.execute(BROWSE_QUERIES[store], (list(owners),)).fetchall()
+        rows=db.execute(BROWSE_QUERIES[store], (list(owners),)).fetchall()
+        if store in ("episodic","semantic"):
+            import rag
+            for owner,name in owners.items():
+                selected=[r for r in rows if r["customer"]==name]
+                docs=rag.semantic(selected) if store=="semantic" else {str(r["seq"]):rag.episode(r) for r in selected}
+                ids=rag.indexed(owner,store,docs)
+                for r in selected:
+                    r["vector_index"]=dict(rag.INFO,indexed=str(r.get("seq",r.get("field"))) in ids)
+        return rows

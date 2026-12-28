@@ -13,12 +13,14 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ConfigDict
+from psycopg.types.json import Jsonb
 from customer_service import Customer, provision
 from store import ROOT, Memory, browse_store, cache, connect, seed
 
 load_dotenv(ROOT / ".env.local")
 from assistant import MODEL, respond
-from learner import learning_status
+from learner import Settings, learning_status, run_now, save_settings
+import rag
 
 AGENT = int(os.environ.get("AGENT_ID",1))
 PUBLIC_FIELDS = """request::text, agent, question, answer, trace, model, calls, tools, created::text"""
@@ -78,6 +80,7 @@ def history(request:Request, response:Response, customer:Customer, session:UUID)
         response.set_cookie("demo_owner",token,httponly=True,samesite="strict",max_age=30*86400)
     owner=token+":"+customer
     with connect() as db:
+        db.execute("INSERT INTO learning_settings(browser) VALUES (%s) ON CONFLICT DO NOTHING",(token,))
         provision(db,token)
         seed(db,owner)
         rows=db.execute("SELECT "+PUBLIC_FIELDS+""" FROM episodes
@@ -101,6 +104,26 @@ def learning(request: Request, customer: Customer):
     if not token:
         raise HTTPException(401,"Refresh the page to start a session.")
     return learning_status(token+":"+customer)
+
+
+@app.post("/api/learning/settings")
+def configure_learning(request:Request, customer:Customer, settings:Settings):
+    token=identity(request)
+    if not token:
+        raise HTTPException(401,"Refresh the page to start a session.")
+    save_settings(token,settings)
+    return learning_status(token+":"+customer)
+
+
+@app.post("/api/learning/run",status_code=202)
+def trigger_learning(request:Request, customer:Customer):
+    token=identity(request)
+    if not token:
+        raise HTTPException(401,"Refresh the page to start a session.")
+    owner=token+":"+customer
+    if not run_now(owner):
+        raise HTTPException(409,"A review is already in progress.")
+    return learning_status(owner)
 
 
 async def process(owner,t,emit):
@@ -127,8 +150,20 @@ async def process(owner,t,emit):
             m=Memory(db,owner,t,emit)
             m.load()
             async with asyncio.timeout(90):
+                events,m.retrieved=await rag.run(owner,rag.documents(db,owner),t.message)
+                for event in events:
+                    m.events.append(event)
+                    emit(dict(type="event",event=event))
                 answer,calls=await respond(m)
             m.save(AGENT,answer,MODEL,calls)
+            # The order and conversation have committed. A vector outage cannot undo them.
+            events,_=await rag.run(owner,rag.documents(db,owner))
+            m.changes.extend(events)
+            db.execute("UPDATE episodes SET trace=%s WHERE owner=%s AND request=%s",
+                       (Jsonb(m.events+m.changes),owner,t.request))
+            db.commit()
+            for event in events:
+                emit(dict(type="event",event=event))
             emit(dict(type="done",answer=answer,calls=calls,ms=round((time.monotonic()-start)*1000)))
     except Exception as exc:
         # Never log model prompts, user messages, or API error bodies.

@@ -69,3 +69,29 @@ CREATE TABLE IF NOT EXISTS learning_activity (
     through_seq bigint NOT NULL,
     started_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+
+-- Manual rechecks of an unchanged history must still have their own audit entries.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema=current_schema() AND table_name='learning_reviews'
+                     AND column_name='review_id') THEN
+        ALTER TABLE learning_reviews ADD COLUMN review_id bigint GENERATED ALWAYS AS IDENTITY;
+        ALTER TABLE learning_reviews DROP CONSTRAINT learning_reviews_pkey;
+        ALTER TABLE learning_reviews ADD PRIMARY KEY (review_id);
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS learning_review_history ON learning_reviews(owner,review_id DESC);
+ALTER TABLE learning_activity ADD COLUMN IF NOT EXISTS manual boolean NOT NULL DEFAULT false;
+ALTER TABLE learning_activity ADD COLUMN IF NOT EXISTS queued boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS learning_settings (
+    browser text PRIMARY KEY,
+    seconds int CHECK(seconds BETWEEN 0 AND 86400),
+    minimum int NOT NULL DEFAULT 3 CHECK(minimum BETWEEN 1 AND 50),
+    confidence double precision NOT NULL DEFAULT 0.8 CHECK(confidence BETWEEN 0 AND 1),
+    last_scan timestamptz,
+    next_scan timestamptz DEFAULT now()
+);
+INSERT INTO learning_settings(browser)
+SELECT DISTINCT split_part(owner,':',1) FROM episodes ON CONFLICT DO NOTHING;

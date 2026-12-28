@@ -19,7 +19,10 @@ WORKDIR /demo
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY api.py store.py customer_service.py assistant.py learner.py schema.sql ./
+COPY setup_embeddings.py ./
+RUN python setup_embeddings.py
+COPY api.py store.py customer_service.py assistant.py learner.py rag.py schema.sql ./
 COPY skills/ skills/
+RUN mkdir -p /vectors && chown 10001:10001 /vectors
 USER 10001
 CMD ["python","-m","uvicorn","api:app","--host","0.0.0.0","--port","8000","--no-access-log"]

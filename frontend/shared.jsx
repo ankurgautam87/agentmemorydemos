@@ -20,8 +20,8 @@ const paths={
 export function Icon({name,size=18}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg>}
 const memoryStores=[
  ['session','Session','Redis · 30 min','Current context and pending actions'],
- ['episodic','Episodic','PostgreSQL','Messages and past actions'],
- ['semantic','Semantic','PostgreSQL','Customer facts and preferences'],
+ ['episodic','Episodic','Postgres + sqlite-vec','Messages and past actions'],
+ ['semantic','Semantic','Postgres + sqlite-vec','Customer facts and preferences'],
  ['skills','Skills','Markdown · read only','Instructions for this request'],
 ]
 const services=[
@@ -40,6 +40,7 @@ export const storeName=id=>stores.find(s=>s[0]===id)?.[1]||id
 export const displayName=id=>id.charAt(0).toUpperCase()+id.slice(1)
 export function describe(e){
  const d=e.data
+ if(d?.vector)return e.label
  if(e.store==='customers'&&d)return d.customer_id+' · '+d.registered_name
  if(e.store==='semantic'&&e.op==='read')return Object.entries(d).map(([k,v])=>k+' = '+v).join(', ')||e.label
  if(e.store==='semantic'&&e.op==='write')return e.label+' → '+d.after

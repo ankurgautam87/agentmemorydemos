@@ -5,6 +5,7 @@ import {Icon,displayName} from './shared'
 import {Flow, Inspector} from './flow'
 import {StoreBrowser} from './browser'
 import {Learning,useLearning,reviewTrace} from './learning'
+import {RunSummary} from './summary'
 
 function getSession(customer,reset=false){
  const key='memory-demo-'+customer
@@ -33,6 +34,19 @@ function orderChoice(turn,orders){
     if(skill)return {intent:{'check_status.md':'status','check_delay.md':'delay','cancel_order.md':'cancel'}[skill.label],options:orders,legacy:true}
  }
 }
+// An older version sometimes dropped a draft after a declined extra. Allow a fresh
+// request from that same session. Never treat a previous confirmation as approval.
+function retryDraft(turns){
+ const last=turns.at(-1)
+ if(!last||last.pending||last.error||!/^confirm[.!]?$/i.test(last.question)
+   ||last.trace.some(e=>e.store==='orders'&&e.op==='write'))return
+ const prior=turns.at(-2)
+ const offered=prior?.trace.find(e=>e.store==='session'&&e.op==='read')?.data?.pending
+ if(offered?.offer&&!prior.trace.some(e=>e.store==='orders'&&e.op==='write')&&
+    !prior.trace.find(e=>e.store==='session'&&e.op==='write')?.data?.pending){
+   return 'Please draft only '+offered.quantity+' × '+offered.item+' for '+offered.delivery+' delivery. No extras.'
+ }
+}
 function App(){
  const [tech,setTech]=useState(()=>localStorage.getItem('demo-tech')==='on')
  const toggleTech=()=>{
@@ -42,6 +56,9 @@ function App(){
  const [customer,setCustomer]=useState(()=>localStorage.getItem('demo-customer')==='arjun'?'arjun':'maya')
  const [store,setStore]=useState(null)
  const [learning,setLearning]=useState(false)
+ const [summary,setSummary]=useState(null)
+ function toggleLearning(){setSummary(null);setLearning(!learning)}
+ function openStore(id){setSummary(null);setStore(id)}
  const name=displayName(customer)
  const [session,setSession]=useState(()=>getSession(customer))
  const [turns,setTurns]=useState([]),[index,setIndex]=useState(-1)
@@ -50,8 +67,14 @@ function App(){
  const [loading,setLoading]=useState(true), [warning,setWarning]=useState('')
  const box=useRef(),input=useRef(),sending=useRef(false)
  const current=turns[index], last=turns.at(-1)
- const learner=useLearning(customer,!loading,last?.request+(last?.pending?'busy':''))
+ const [learner,updateLearner]=useLearning(customer,!loading,last?.request+(last?.pending?'busy':''))
  const review=learner?.reviews?.[0]
+ useEffect(()=>{
+   if(learner?.freshReview&&review?.report.version===2){
+     // An automatic review must never replace the chat result the user is reading.
+     setSummary(previous=>learning||review.report.trigger==='manual'||(!previous&&!busy)?{name,review}:previous)
+   }
+ },[customer,review?.review_id])
  const flowTurn=learning?{agent:'learner',trace:reviewTrace(review)}:current
  const blocked=busy||loading
  const url='/api/history?customer='+customer+'&session='+session
@@ -62,7 +85,7 @@ function App(){
  }
  useEffect(()=>{
    let ignore=false
-   setLoading(true);setWarning('');setDraft('');setTurns([]);setIndex(-1);setOrders([])
+   setLoading(true);setWarning('');setDraft('');setTurns([]);setIndex(-1);setOrders([]);setSummary(null)
    load().then(d=>{
      if(ignore)return
      setModel(d.model);setTurns(d.turns);setIndex(d.turns.length-1);setOrders(d.orders)
@@ -73,7 +96,7 @@ function App(){
  useEffect(()=>{if(box.current)box.current.scrollTop=box.current.scrollHeight},[turns.length,last?.answer,last?.error,orders.length,busy])
  async function send(message,retry){
    if(sending.current||blocked||!message.trim())return
-   sending.current=true;setBusy(true);setDraft('');setLearning(false)
+   sending.current=true;setBusy(true);setDraft('');setLearning(false);setSummary(null)
    let turn={question:message.trim(),pending:true,request:retry||crypto.randomUUID(),trace:[],tools:[]}
    const before=retry?turns.slice(0,-1):turns
    const refresh=()=>setTurns([...before,turn])
@@ -100,6 +123,7 @@ function App(){
        }
      }
      if(turn.pending)throw Error('Connection interrupted. Retry to recover this request.')
+     if(!turn.replay)setSummary({name,turn,index:before.length})
      try{setOrders((await load()).orders)}catch{setWarning('Refresh to update the order list.')}
    }catch(err){turn={...turn,error:err.message,pending:false};refresh()}
    finally{setBusy(false);sending.current=false;if(!document.querySelector('dialog[open]'))input.current?.focus({preventScroll:true})}
@@ -107,8 +131,9 @@ function App(){
  const state=last?.trace.find(e=>e.store==='session'&&e.op==='write')?.data
  const active=orders.find(o=>o.number===state?.active)
  const choice=orderChoice(last,orders)
- const suggestions=choice?[]:state?.pending?.offer?['Add '+state.pending.offer,'Confirm','No']:
-   state?.pending?['Confirm','No']:active?.status==='Preparing'?['Cancel it.','Is it delayed?']:
+ const retryMessage=retryDraft(turns)
+ const suggestions=state?.pending?.offer?['Add '+state.pending.offer,'Skip add-on','Cancel draft']:
+   state?.pending?['Confirm','Cancel draft']:choice?[]:retryMessage?['Rebuild draft without add-on']:active?.status==='Preparing'?['Cancel it.','Is it delayed?']:
    orders.some(o=>o.status==='Cancelled')?['Reorder what I cancelled for my usual delivery time.','What did I cancel?']:
    ['I prefer evening delivery. Is #501 late?','What is my membership tier?']
  return <>
@@ -120,9 +145,10 @@ function App(){
     <button className="new" disabled={blocked} onClick={()=>setSession(getSession(customer,true))}><Icon name="add" size={17}/>New session</button></div>
   </div></header>
   <main>
-   <Flow key={learning?'learner-'+customer+'-'+review?.through_seq:current?.request||session}
-      turn={flowTurn} index={index} name={name} session={session} openStore={setStore}
-      tech={tech} toggleTech={toggleTech} learner={learner} toggleLearning={()=>setLearning(!learning)}/>
+   <Flow key={learning?'learner-'+customer+'-'+review?.review_id:current?.request||session}
+      turn={flowTurn} index={index} name={name} session={session} openStore={openStore}
+      tech={tech} toggleTech={toggleTech} learner={learner} toggleLearning={toggleLearning}
+      showSummary={()=>setSummary(learning?{name,review}:{name,turn:current,index})}/>
    <section className="panel chat">
     <div className="panel-header"><h2>Customer support</h2><span className="session-id">Session {session.slice(0,6)}</span></div>
     {warning&&<div role="alert">{warning}</div>}
@@ -137,7 +163,7 @@ function App(){
      </div>}
      {turns.map((t,i)=><article className={index===i?'selected':''} key={t.request}>
       <div className="message">{t.question}</div>
-      <button className="inspect-turn" aria-label={'Inspect turn '+(i+1)} aria-pressed={!learning&&index===i} onClick={()=>{setLearning(false);setIndex(i);window.scrollTo(0,0)}}>
+      <button className="inspect-turn" aria-label={'Inspect turn '+(i+1)} aria-pressed={!learning&&index===i} onClick={()=>{setSummary(null);setLearning(false);setIndex(i);window.scrollTo(0,0)}}>
        <Icon name="agent" size={17}/>{t.agent?'Agent '+t.agent:'Routing…'}<span>· Turn {i+1}</span>
        <span className="inspect-text">{index===i?'':'Inspect'}</span>
       </button>
@@ -150,7 +176,7 @@ function App(){
      </article>)}
     </div>
     <form onSubmit={e=>{e.preventDefault();send(draft)}}>
-      <div className="suggestions">{!busy&&suggestions.map(s=><button key={s} type="button" disabled={blocked} onClick={()=>send(s)}>{s}</button>)}</div>
+      <div className={'suggestions'+(state?.pending?' draft-actions':'')}>{!busy&&suggestions.map(s=><button key={s} type="button" disabled={blocked} onClick={()=>send(s==='Rebuild draft without add-on'?retryMessage:s)}>{s}</button>)}</div>
       <div className="composer">
        <textarea ref={input} rows="2" aria-label="Message" maxLength={1500} value={draft} placeholder="Ask about your account or an order…" onChange={e=>setDraft(e.target.value)}
          onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send(draft)}}}/>
@@ -159,11 +185,13 @@ function App(){
       <div className="note">Demo data only · Messages go to OpenAI</div>
     </form>
    </section>
-   {learning?<Learning state={learner} name={name} openStore={setStore} close={()=>setLearning(false)} tech={tech}/>:
+   {learning?<Learning key={customer} state={learner} name={name} update={updateLearner}
+       openStore={openStore} close={toggleLearning} tech={tech} showReview={review=>setSummary({name,review})}/>:
      <Inspector turn={current} index={index} name={name} tech={tech} model={model}/>}
    {store&&<StoreBrowser store={store} onClose={()=>setStore(null)} session={session} customer={customer}
-     refreshKey={last?.answer+(store==='semantic'?review?.through_seq:'')}/>}
+     refreshKey={last?.answer+(store==='semantic'?review?.review_id:'')}/>}
   </main>
+  {summary&&<RunSummary key={summary.turn?.request||summary.review.review_id} run={summary} close={()=>setSummary(null)}/>}
  </>
 }
 createRoot(document.getElementById('root')).render(<App/>)

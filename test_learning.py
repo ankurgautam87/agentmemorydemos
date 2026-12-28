@@ -1,7 +1,7 @@
 """Guardrails for free-form semantic discovery. No network calls."""
 from datetime import datetime,timezone
 import unittest
-from learner import ReviewPlan, prepare, validate
+from learner import ReviewPlan, Settings, instructions, prepare, validate
 
 
 def event(n):
@@ -38,6 +38,17 @@ class LearningTests(unittest.TestCase):
     def test_bad_citations(self):
         for bad in (citation(2),citation(99),citation(3,"Generated answer"),citation(3,"invented")):
             self.assertFalse(self.changes(decision(support=[citation(1),citation(2),bad])))
+
+    def test_configured_gates_apply_to_prompt_and_writes(self):
+        plan=ReviewPlan(decisions=[decision()])
+        for minimum,confidence in ((4,.8),(3,.96)):
+            rules=Settings(seconds=5,minimum=minimum,confidence=confidence)
+            self.assertIn(f"at least {minimum} distinct",instructions(rules))
+            self.assertIn(f"reaches {confidence} confidence",instructions(rules))
+            self.assertFalse(validate(plan,self.payload,rules)[0])
+        pair=ReviewPlan(decisions=[decision(support=[citation(1),citation(2)],confidence=.65)])
+        self.assertFalse(validate(pair,self.payload)[0])
+        self.assertTrue(validate(pair,self.payload,Settings(seconds=0,minimum=2,confidence=.65))[0])
 
     def test_confidence_and_privacy(self):
         for item in (decision(confidence=.48),decision(value="Send to x@example.com"),

@@ -54,6 +54,8 @@ function Record({store,row,active}){
  return <section className="record">
     <div className="record-meta"><span className="customer-tag">{name}</span><span>{meta}</span></div>
     <h3>{title}</h3><p className={store==='semantic'?'source-ref':''}>{detail}</p>
+    {row.vector_index&&<p className="source-ref">{row.vector_index.indexed?
+      'Indexed locally · Potion Base 8M · sqlite-vec · '+row.vector_index.dimensions+' dimensions':'Awaiting vector indexing on the next message'}</p>}
     {row.evidence&&<Evidence item={row.evidence}/>}
     <FullRecord row={row}/>
  </section>

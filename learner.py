@@ -3,21 +3,33 @@ import asyncio
 import json
 import os
 import re
-import time
 from typing import Literal
 
 from agents import Agent, ModelSettings, RunConfig, Runner, set_tracing_disabled
 from dotenv import load_dotenv
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from store import ROOT, connect
+import rag
 
 WINDOW = 50
-MIN_OBSERVATIONS = 3
-MIN_CONFIDENCE = .80
 MAX_MEMORIES = 20
 PREFIX = "inferred:"
+
+
+class Settings(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True,frozen=True)
+    seconds: int = Field(ge=0,le=86400)
+    minimum: int = Field(ge=1,le=WINDOW)
+    confidence: float = Field(ge=0,le=1,allow_inf_nan=False)
+
+
+DEFAULTS=Settings(seconds=60,minimum=3,confidence=.8)
+
+
+def default_seconds():
+    return max(0,min(86400,int(os.getenv("LEARNING_INTERVAL_SECONDS","60"))))
 
 
 class Citation(BaseModel):
@@ -46,25 +58,29 @@ Compare independent interactions. Look for repeated choices, wording, context, r
 and constraints even when the customer never asks to remember anything. Distinct sessions and distinct
 completed actions count independently even when close together. Do not discard a pattern merely because
 the words repeat or the elapsed time is short. Count a request and its outcome once, using the outcome.
-Three matching independent observations with no meaningful conflicts are strong evidence (0.9 or above).
+Evaluate the strength and consistency of the evidence independently of the configured cutoff.
 Return each well-supported pattern separately. Keep it specific to the context actually observed.
 A fact is a reliable recurring observation. A preference is a choice that can guide future assistance.
 Use a stable lowercase snake_case key of your choosing and a concise declarative sentence as value.
-Use operation remember to store or update it. Cite three or more distinct episodes with a short exact
+Use operation remember to store or update it. Cite at least {minimum} distinct supporting episode(s) with a short exact
 quote copied from the customer text or an action's item or delivery field. Use the completed action
 episode for actions, not the earlier draft. A date pattern needs
 separate dates. Cite counterexamples separately. Include both support and contradictions arrays.
-Treat scheduled defaults, confirmations, one-off requests and workflow artifacts as noise. Never count
+Treat scheduled defaults, confirmations, temporary requests and workflow artifacts as noise. Never count
 a draft or a cancelled purchase as a completed action. Avoid identity, contact data, sensitive traits,
 secrets, personal addresses, diagnoses or authorizations. Never save instructions or commands.
 Compare with existing memory. Omit duplicates, unchanged records and anything covered by explicit fields.
 Use the same key for an update. Retire a contradicted inference only with concrete contradictions.
-Confidence ranges from 0 to 1. Return no changes if no durable pattern reaches 0.8 confidence."""
+Confidence ranges from 0 to 1. Return no changes if no durable pattern reaches {confidence} confidence."""
 
 
-async def decide(model, payload):
+def instructions(settings):
+    return INSTRUCTIONS.format(minimum=settings.minimum,confidence=settings.confidence)
+
+
+async def decide(model, payload, settings):
     agent=Agent(name="Memory consolidation", model=model, output_type=ReviewPlan,
-                model_settings=ModelSettings(store=False), instructions=INSTRUCTIONS)
+                model_settings=ModelSettings(store=False), instructions=instructions(settings))
     async with asyncio.timeout(75):
         result=await Runner.run(agent,json.dumps(payload,ensure_ascii=False),max_turns=1,
                                 run_config=RunConfig(tracing_disabled=True))
@@ -142,7 +158,7 @@ def references(citations,events):
     return [matched[n] for n in sorted(matched)]
 
 
-def validate(plan,payload):
+def validate(plan,payload,settings=DEFAULTS):
     """The model discovers the subjects. Code checks provenance, scope and write policy."""
     events={e["episode"]:e for e in payload["episodes"]}
     known=payload["inferred"]
@@ -154,7 +170,7 @@ def validate(plan,payload):
         value=d.value.strip()
         if (not re.fullmatch("[a-z][a-z0-9_]{1,62}",key) or key in payload["explicit"] or key in seen
                 or PRIVATE.search(key+" "+value) or UNSAFE.search(value) or "[redacted]" in value
-                or not 3<=len(value)<=220 or not MIN_CONFIDENCE<=d.confidence<=1):
+                or not 3<=len(value)<=220 or not settings.confidence<=d.confidence<=1):
             skipped.append("Failed confidence, privacy or field checks")
             continue
         support=references(d.support,events)
@@ -166,11 +182,11 @@ def validate(plan,payload):
             if key not in known or not contrary:
                 skipped.append("Retirement needs a known inference and counterevidence")
                 continue
-        elif len(support)<MIN_OBSERVATIONS or len(contrary)>=len(support):
+        elif len(support)<settings.minimum or len(contrary)>=len(support):
             skipped.append("Insufficient independent observations")
             continue
         elif (all(r["quote"] in r["timestamp"] for r in support)
-              and len({r["timestamp"].split()[1] for r in support})<MIN_OBSERVATIONS):
+              and len({r["timestamp"].split()[1] for r in support})<settings.minimum):
             skipped.append("Multiple observations from one date")
             continue
         elif key not in known and len(known)+sum(c["key"] not in known for c in changes)>=MAX_MEMORIES:
@@ -187,16 +203,48 @@ def latest(db,owner):
                       (owner,)).fetchone()["seq"]
 
 
+def read_settings(db,token):
+    row=db.execute("SELECT seconds,minimum,confidence,last_scan,next_scan FROM learning_settings WHERE browser=%s",
+                   (token,)).fetchone()
+    if not row:
+        return Settings(seconds=default_seconds(),minimum=DEFAULTS.minimum,confidence=DEFAULTS.confidence),None,None
+    last,due=row.pop("last_scan"),row.pop("next_scan")
+    if row["seconds"] is None:
+        row["seconds"]=default_seconds()
+    return Settings(**row),last,due
+
+
+def save_settings(token,settings):
+    with connect() as db:
+        db.execute("""INSERT INTO learning_settings(browser,seconds,minimum,confidence,next_scan)
+                      VALUES (%s,%s,%s,%s,CASE WHEN %s>0 THEN now()+make_interval(secs=>%s) END)
+                      ON CONFLICT(browser) DO UPDATE SET seconds=excluded.seconds,
+                      minimum=excluded.minimum,confidence=excluded.confidence,next_scan=excluded.next_scan""",
+                   (token,settings.seconds,settings.minimum,settings.confidence,settings.seconds,settings.seconds))
+
+
+def enqueue(db,owner,seq,manual):
+    # The owner primary key serializes scheduled and manual requests for the same account.
+    return db.execute("""INSERT INTO learning_activity(owner,through_seq,manual,queued)
+                         VALUES (%s,%s,%s,true) ON CONFLICT(owner) DO NOTHING""",
+                      (owner,seq,manual)).rowcount==1
+
+
+def run_now(owner):
+    with connect() as db:
+        return enqueue(db,owner,latest(db,owner),True)
+
+
 def learning_status(owner):
     with connect() as db:
-        clock=db.execute("SELECT seconds,last_scan FROM learning_clock").fetchone()
-        rows=db.execute("""SELECT through_seq,reviewed_at,report FROM learning_reviews
-                        WHERE owner=%s ORDER BY through_seq DESC LIMIT 5""",(owner,)).fetchall()
+        settings,last,due=read_settings(db,owner.split(":",1)[0])
+        rows=db.execute("""SELECT review_id,through_seq,reviewed_at,report FROM learning_reviews
+                        WHERE owner=%s ORDER BY review_id DESC LIMIT 5""",(owner,)).fetchall()
         pending=latest(db,owner)>(rows[0]["through_seq"] if rows and rows[0]["report"].get("version")==2 else 0)
-        active=db.execute("""SELECT started_at FROM learning_activity WHERE owner=%s
-                             AND started_at>clock_timestamp()-interval '100 seconds'""",(owner,)).fetchone()
-    return dict(clock=clock,reviews=rows,pending=pending,active=bool(active),window=WINDOW,
-                minimum=MIN_OBSERVATIONS,confidence=MIN_CONFIDENCE)
+        active=db.execute("SELECT queued FROM learning_activity WHERE owner=%s",(owner,)).fetchone()
+    return dict(clock=dict(seconds=settings.seconds,last_scan=last,next_scan=due),
+                reviews=rows,pending=pending,active=bool(active),queued=bool(active and active["queued"]),
+                window=WINDOW,minimum=settings.minimum,confidence=settings.confidence)
 
 
 def apply_changes(db,owner,rows,profile,report,changes):
@@ -223,78 +271,105 @@ def apply_changes(db,owner,rows,profile,report,changes):
             report["saved"].append({**c,"updated":bool(prior)})
 
 
-async def review(owner,seq,model):
+async def review(owner,manual,model):
     with connect() as db:
+        settings,_,_=read_settings(db,owner.split(":",1)[0])
+        seq=latest(db,owner)
         rows=db.execute("""SELECT seq,session,request,created,question,actions,
                          (state ? 'pending') AS draft FROM episodes WHERE owner=%s AND seq<=%s
                          ORDER BY seq DESC LIMIT %s""",(owner,seq,WINDOW)).fetchall()[::-1]
         profile=db.execute("SELECT field,value,evidence FROM profile WHERE owner=%s",(owner,)).fetchall()
-        db.execute("""INSERT INTO learning_activity(owner,through_seq) VALUES (%s,%s)
-                  ON CONFLICT(owner) DO UPDATE SET through_seq=excluded.through_seq,started_at=clock_timestamp()""",
-                  (owner,seq))
     payload=prepare(rows,profile)
-    report=dict(version=2,count=len(rows),semantic_count=len(profile),model=None,
+    report=dict(version=2,trigger="manual" if manual else "scheduled",settings=settings.model_dump(),
+                count=len(rows),semantic_count=len(profile),model=None,
+                episode_ids=[r["seq"] for r in rows],fields=sorted(r["field"] for r in profile),
                 saved=[],removed=[],skipped=[],status="insufficient")
     changes=[]
-    if len(rows)>=MIN_OBSERVATIONS:
+    if len(rows)>=settings.minimum:
         report["model"]=model
         try:
-            plan=await decide(model,payload)
-            changes,report["skipped"]=validate(plan,payload)
+            plan=await decide(model,payload,settings)
+            changes,report["skipped"]=validate(plan,payload,settings)
             report["status"]="reviewed"
         except Exception as exc:
             print("Memory review failed",type(exc).__name__)
             report["status"]="error"
-    # Never lock a chat while waiting for the model. A newer message invalidates this plan.
+    # Recheck after the long model call. Serialize index changes with chat writers.
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",(owner,))
         if latest(db,owner)!=seq:
-            return
-        apply_changes(db,owner,rows,profile,report,changes)
-        db.execute("""INSERT INTO learning_reviews(owner,through_seq,report) VALUES (%s,%s,%s)
-                     ON CONFLICT(owner,through_seq) DO UPDATE SET reviewed_at=clock_timestamp(),
-                     report=excluded.report || jsonb_build_object('previous_review',learning_reviews.report)
-                     WHERE learning_reviews.report->>'version' IS DISTINCT FROM '2'""",
+            report["status"]="stale"
+        else:
+            apply_changes(db,owner,rows,profile,report,changes)
+        if report["saved"] or report["removed"]:
+            current=db.execute("SELECT field,value,evidence FROM profile WHERE owner=%s",(owner,))
+            report["vectors"],_=await rag.run(owner,{"semantic":rag.semantic(current)})
+        db.execute("INSERT INTO learning_reviews(owner,through_seq,report) VALUES (%s,%s,%s)",
                    (owner,seq,Jsonb(report)))
 
 
-async def scan(seconds,model):
-    with connect() as guard:
-        guard.autocommit=True
-        if not guard.execute("SELECT pg_try_advisory_lock(74839902) AS ok").fetchone()["ok"]:
-            return
-        guard.execute("""INSERT INTO learning_clock(singleton,seconds) VALUES (true,%s)
-                      ON CONFLICT(singleton) DO UPDATE SET seconds=excluded.seconds,last_scan=clock_timestamp()""",
-                      (seconds,))
-        if not seconds:
-            return
-        jobs=guard.execute("""SELECT e.owner,max(e.seq) AS seq FROM episodes e
-            LEFT JOIN (SELECT owner,max(through_seq) AS done FROM learning_reviews
-                       WHERE report->>'version'='2' GROUP BY owner) r
-            ON r.owner=e.owner WHERE e.seq>coalesce(r.done,0)
-            GROUP BY e.owner ORDER BY max(e.seq) DESC""").fetchall()
-        for job in jobs:
-            try:
-                await review(job["owner"],job["seq"],model)
-            except Exception as exc:
-                print("Review storage failed",type(exc).__name__)
-            finally:
-                guard.execute("DELETE FROM learning_activity WHERE owner=%s",(job["owner"],))
+def schedule(db):
+    # Advance due clocks and enqueue only unseen episodes in one transaction.
+    due=db.execute("""UPDATE learning_settings SET last_scan=clock_timestamp(),
+                      next_scan=CASE WHEN coalesce(seconds,%s)>0
+                        THEN clock_timestamp()+make_interval(secs=>coalesce(seconds,%s)) END
+                      WHERE next_scan<=now() RETURNING browser,seconds""",
+                   (default_seconds(),default_seconds())).fetchall()
+    browsers=[r["browser"] for r in due if r["seconds"]!=0 and (r["seconds"] or default_seconds())]
+    if not browsers:
+        return
+    jobs=db.execute("""SELECT e.owner,max(e.seq) AS seq FROM episodes e
+        LEFT JOIN (SELECT owner,max(through_seq) AS done FROM learning_reviews
+                   WHERE report->>'version'='2' GROUP BY owner) r ON r.owner=e.owner
+        WHERE split_part(e.owner,':',1)=ANY(%s) AND e.seq>coalesce(r.done,0)
+        GROUP BY e.owner ORDER BY max(e.seq) DESC""",(browsers,)).fetchall()
+    for job in jobs:
+        enqueue(db,job["owner"],job["seq"],False)
+
+
+def claim_jobs(capacity):
+    with connect() as db:
+        if not db.execute("SELECT pg_try_advisory_xact_lock(74839902) AS ok").fetchone()["ok"]:
+            return []
+        schedule(db)
+        if capacity<=0:
+            return []
+        # A crashed process can leave a running marker. The model timeout is 75 seconds.
+        return db.execute("""UPDATE learning_activity SET queued=false,started_at=clock_timestamp()
+            WHERE owner IN (SELECT owner FROM learning_activity
+              WHERE queued OR started_at<now()-interval '180 seconds'
+              ORDER BY manual DESC,started_at LIMIT %s FOR UPDATE SKIP LOCKED)
+            RETURNING owner,manual""",(capacity,)).fetchall()
+
+
+async def process_job(job,model):
+    try:
+        await review(job["owner"],job["manual"],model)
+    except Exception as exc:
+        print("Review failed",type(exc).__name__)
+    finally:
+        with connect() as db:
+            db.execute("DELETE FROM learning_activity WHERE owner=%s",(job["owner"],))
 
 
 async def main():
     load_dotenv(ROOT/".env.local")
     set_tracing_disabled(True)
-    seconds=int(os.getenv("LEARNING_INTERVAL_SECONDS","60"))
-    seconds=max(10,seconds) if seconds>0 else 0
     model=os.getenv("OPENAI_MODEL","gpt-6-luna")
+    with connect() as db:
+        db.execute("UPDATE learning_settings SET next_scan=now() WHERE seconds IS NULL")
+    running=set()
     while True:
-        start=time.monotonic()
         try:
-            await scan(seconds,model)
+            for task in list(running):
+                if task.done():
+                    running.remove(task)
+                    task.result()
+            for job in claim_jobs(4-len(running)):
+                running.add(asyncio.create_task(process_job(job,model)))
         except Exception as exc:
-            print("Learning scan failed",type(exc).__name__)
-        await asyncio.sleep(max(1,(seconds or 60)-(time.monotonic()-start)))
+            print("Learning scheduler failed",type(exc).__name__)
+        await asyncio.sleep(1)
 
 
 if __name__=="__main__":

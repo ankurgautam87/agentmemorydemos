@@ -84,11 +84,13 @@ function PlaybackButton({icon,label,click,disabled,caption}){
  </button>
 }
 
-export function Flow({turn,index,name,session,openStore,tech,toggleTech,learner,toggleLearning}){
+export function Flow({turn,index,name,session,openStore,tech,toggleTech,learner,toggleLearning,showSummary}){
  const board=useRef()
  const trace=turn?.trace||[], agent=turn?.agent
  const learning=agent==='learner'
- const [step,setStep]=useState(learning?0:-1)
+ // A restored trace is already complete. Only start the timer for fresh work or Replay.
+ const [restored]=useState(()=>!turn?.pending&&!(learning&&learner?.freshReview))
+ const [step,setStep]=useState(()=>restored?trace.length:learning?0:-1)
  const [paused,setPaused]=useState(false)
  const [cycle,setCycle]=useState(0)
  const [manual,setManual]=useState(false)
@@ -115,13 +117,15 @@ export function Flow({turn,index,name,session,openStore,tech,toggleTech,learner,
  }
  const seek=i=>{setStep(i);setPaused(true);setManual(true)}
  const total=trace.length
- const stage=finished?'Complete':paused?'Paused':turn?.pending&&!manual?'Live':'Playback'
+ const stage=finished?(restored&&!manual?'Saved':'Complete'):paused?'Paused':turn?.pending&&!manual?'Live':'Playback'
  return <section className={'panel flow'+(tech?' tech-on':'')} aria-label="Request flow">
   <div className="flow-title">
     <h2>{learning?'Learning flow':'Request flow'}</h2>
     {turn&&<span className="flow-context">{name} · {learning?'Latest review':'Turn '+(index+1)}</span>}
     <div className="legend"><span>Read</span><span>Write</span></div>
     <div className="playback">
+      <PlaybackButton icon="skills" label="Run summary" caption="Summary" click={showSummary}
+        disabled={!turn||turn.pending||turn.error||(learning&&!total)}/>
       <button type="button" className="control tech-switch" title="Tools and technology"
         aria-pressed={tech} aria-controls="inspector" onClick={toggleTech}>
         <Icon name="code" size={16}/><span>{tech?'Hide tech':'Show tech'}</span>
@@ -200,6 +204,8 @@ function Technology({turn,model}){
    ['Routing','NGINX · round robin'],
    ['Workers','3 × Python · FastAPI · Uvicorn'],
    ['Agent','OpenAI Agents SDK · Responses API'],
+   ['Vector search','sqlite-vec · Manhattan distance (L1) · 3 nearest per store'],
+   ['Embeddings','Local CPU · Model2Vec Potion Base 8M · 256 dimensions'],
    ['Learner','Scheduled Python process · OpenAI Agents SDK'],
    ['Model',turn?.model||model||'Connecting…'],
    ['Streaming','NDJSON · POST /api/chat'],
@@ -236,13 +242,17 @@ export function Inspector({turn,index,name,tech,model}){
      <span className="event-label">{describe(e)}</span><Icon name="chevron" size={14}/></summary>
      <div className="record-body">
       <div><strong>{e.store==='skills'?'Shared skill':name}</strong> · {e.label}</div>
+      {e.data?.matches&&<div className="match-list">
+        <strong>Manhattan distance · Lower is closer</strong>
+        {e.data.matches.map((hit,j)=><p key={j}><b>{hit.distance.toFixed(3)}</b> · {hit.episode?'#'+hit.episode+' · '+hit.message:hit.field+' · '+hit.value}</p>)}
+      </div>}
       {e.store==='skills'?<SkillText text={e.data}/>:<pre>{typeof e.data==='string'?e.data:JSON.stringify(e.data,null,2)}</pre>}
      </div>
     </details>)}
    </div>}
-   <div className="foot">{tech?(turn?.calls?turn.calls+' OpenAI call'+(turn.calls===1?'':'s')+' · ':'')+'Hide tech to inspect reads and writes':
+   <div className="foot">{tech?(turn?.calls?turn.calls+' model call'+(turn.calls===1?'':'s')+' · ':'')+'Hide tech to inspect reads and writes':
      !turn?'Select a reply to inspect its operations.':turn.error?'Only completed operations appear here.':
      turn.pending?'Waiting for the next operation…':
-     (turn.calls+' OpenAI call'+(turn.calls===1?'':'s')+' · '+(turn.replay?'Replayed result':'Expand an operation to see the data'))}</div>
+     (turn.calls+' model call'+(turn.calls===1?'':'s')+' · '+(turn.replay?'Replayed result':'Expand an operation to see the data'))}</div>
  </aside>
 }

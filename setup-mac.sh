@@ -14,6 +14,8 @@ if Path(".data/demo.lock").exists():
 PY
 test -x .venv/bin/python || python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -B setup_embeddings.py
+.venv/bin/python -c 'import sqlite3,sqlite_vec; db=sqlite3.connect(":memory:"); db.enable_load_extension(True); sqlite_vec.load(db); print("sqlite-vec",db.execute("SELECT vec_version()").fetchone()[0])'
 npm ci --ignore-scripts --no-audit --no-fund
 npm run build
 mkdir -p .runtime

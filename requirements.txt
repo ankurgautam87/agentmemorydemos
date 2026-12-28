@@ -6,3 +6,5 @@ psycopg[binary]==3.3.11
 redis==8.2.1
 python-dotenv==1.2.5
 httpx==0.29.0
+sqlite-vec==0.1.9
+model2vec-rs==0.6.1

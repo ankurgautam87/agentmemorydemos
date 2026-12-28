@@ -35,6 +35,28 @@ class OrderTests(unittest.TestCase):
         m.pending=None
         self.assertIn("No pending",resolve(m)["outcome"])
 
+    def test_offer_decisions_preserve_draft_until_confirmation(self):
+        base=dict(kind="place",item="coffee + carrot cake",quantity=1,delivery="Standard",ship_to="Home")
+        for message in ("No","No, thanks!", "Skip add-on","without the cookie","no cookie",
+                        "Add chocolate chip cookie","yes"):
+            with self.subTest(message=message):
+                m=self.memory(message)
+                m.pending=dict(base,offer="chocolate chip cookie")
+                m.actions=[]
+                add=message in ("Add chocolate chip cookie","yes")
+                expected=dict(base,item=base["item"]+(" + chocolate chip cookie" if add else ""))
+                self.assertEqual(resolve(m)["draft"],expected)
+                self.assertEqual(m.session["pending"],expected)
+                self.assertEqual(m.actions[0]["kind"],"added_extra" if add else "skipped_extra")
+
+    def test_cancel_draft_is_distinct_from_skipping_an_offer(self):
+        for message,offer in (("Cancel draft","scone"),("No",None)):
+            m=self.memory(message)
+            m.pending=dict(kind="place",item="tea",offer=offer)
+            m.actions=[]
+            self.assertIn("discarded",resolve(m)["outcome"])
+            self.assertNotIn("pending",m.session)
+
     def test_block_stale_address_or_inactive_account(self):
         m=self.memory("Confirm")
         m.skill=lambda name: ""

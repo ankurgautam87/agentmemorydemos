@@ -2,6 +2,7 @@
 import unittest
 import os
 import secrets
+import time
 from pathlib import Path
 from uuid import uuid4
 import httpx
@@ -41,6 +42,50 @@ class StoreTests(unittest.TestCase):
             self.assertTrue(all(row.values()))
         self.assertEqual(self.client.get("/api/stores/semantic").raise_for_status().json()["records"],[])
         self.assertEqual(self.client.post("/api/stores/customers",json={}).status_code,405)
+
+    def test_learner_controls_and_repeat_manual_reviews(self):
+        run="/api/learning/run?customer=maya"
+        settings="/api/learning/settings?customer=maya"
+        rules=dict(seconds=0,minimum=4,confidence=.93)
+        self.assertEqual(self.client.post(run,json={}).status_code,401)
+        self.assertEqual(self.client.post(settings,json=rules).status_code,401)
+        self.client.get("/api/history",params={"customer":"maya","session":str(uuid4())}).raise_for_status()
+        def status(customer="maya"):
+            return self.client.get("/api/learning",params={"customer":customer}).raise_for_status().json()
+        for invalid in (dict(minimum=0),dict(minimum=51),dict(seconds=-1),dict(confidence=1.1),dict(seconds=True)):
+            self.assertEqual(self.client.post(settings,json={**rules,**invalid}).status_code,422)
+        self.client.post(settings,json=rules).raise_for_status()
+        other=status("arjun")
+        self.assertEqual((other["clock"]["seconds"],other["minimum"],other["confidence"]),(0,4,.93))
+        self.assertIsNone(other["clock"]["next_scan"])
+        for expected in (1,2):
+            self.assertEqual(self.client.post(run,json={}).status_code,202)
+            for _ in range(45):
+                state=status()
+                if not state["active"] and len(state["reviews"])==expected:
+                    break
+                time.sleep(.2)
+            self.assertEqual(len(state["reviews"]),expected)
+            report=state["reviews"][0]["report"]
+            self.assertEqual(report["trigger"],"manual")
+            self.assertEqual(report["settings"],rules)
+            self.assertEqual(report["status"],"insufficient")
+            self.assertIsNone(report["model"])
+        self.assertGreater(state["reviews"][0]["review_id"],state["reviews"][1]["review_id"])
+        self.assertFalse(status("arjun")["reviews"])
+        self.client.post(settings,json=dict(rules,seconds=1)).raise_for_status()
+        last=status()["clock"]["last_scan"]
+        for _ in range(30):
+            if status()["clock"]["last_scan"]!=last:
+                break
+            time.sleep(.2)
+        self.assertNotEqual(status()["clock"]["last_scan"],last)
+        self.assertEqual(len(status()["reviews"]),2)
+        self.client.post(settings,json=rules).raise_for_status()
+        self.client.cookies.clear()
+        self.client.get("/api/history",params={"customer":"maya","session":str(uuid4())}).raise_for_status()
+        self.assertEqual(status()["minimum"],3)
+        self.assertFalse(status()["reviews"])
 
     def test_two_profiles_and_skills(self):
         for name in ("maya","arjun"):

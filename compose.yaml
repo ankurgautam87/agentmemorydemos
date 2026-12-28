@@ -2,6 +2,7 @@ name: agentic-memory
 x-worker: &worker
   build: { context: ., target: worker }
   env_file: [.env.local]
+  volumes: ["vectors:/vectors"]
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
@@ -13,6 +14,7 @@ x-worker: &worker
 x-store: &store
   DATABASE_URL: postgresql://demo:localdemo@postgres:5432/demo
   REDIS_URL: redis://redis:6379/0
+  VECTOR_DIR: /vectors
 services:
   postgres:
     image: postgres:17-alpine
@@ -41,6 +43,7 @@ services:
   learner:
     build: { context: ., target: worker }
     env_file: [.env.local]
+    volumes: ["vectors:/vectors"]
     environment: *store
     command: ["python", "-u", "learner.py"]
     depends_on:
@@ -54,3 +57,4 @@ services:
       agent3: { condition: service_healthy }
 volumes:
   orders:
+  vectors:

@@ -7,6 +7,10 @@ from uuid import uuid4
 import httpx
 
 
+def pending(events):
+    return next(e for e in events if e["store"]=="session" and e["op"]=="write")["data"]["pending"]
+
+
 def main():
     with httpx.Client(base_url=os.getenv("DEMO_URL","http://127.0.0.1:8787"),
                       timeout=105,trust_env=False) as client:
@@ -37,7 +41,7 @@ def main():
         for _ in range(3):
             context=start("maya")
             draft=send(context,"Please order a coffee and a cookie together. One of each.")
-            assert "cookie" in draft[-1]["data"]["pending"]["item"].lower()
+            assert "cookie" in pending(draft)["item"].lower()
             confirmed=send(context,"Confirm")
             assert any(e["store"]=="orders" and e["op"]=="write" for e in confirmed)
         print("Waiting for the scheduled agent",flush=True)
@@ -62,10 +66,10 @@ def main():
         assert all(len(r["evidence"]["support"])>=3 for r in learned)
         context=start("maya")
         followup=send(context,"Please order a coffee.")
-        draft=followup[-1]["data"]["pending"]
+        draft=pending(followup)
         assert "cookie" in draft.get("offer","") and "cookie" not in draft["item"].lower()
-        revised=send(context,"Add cookie")
-        assert "cookie" in revised[-1]["data"]["pending"]["item"].lower()
+        revised=send(context,"Add "+draft["offer"])
+        assert "cookie" in pending(revised)["item"].lower()
         assert not any(e["store"]=="orders" and e["op"]=="write" for e in followup+revised)
         print("PASS scheduled review, customer isolation, cross-session suggestion and opt-in")
 

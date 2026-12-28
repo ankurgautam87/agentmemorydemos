@@ -1,6 +1,6 @@
 import React,{useState,useEffect,useRef} from 'react'
-import {Icon,stores,storeName,storeIcon,isService,displayName} from './shared'
-import {evidenceText} from './learning'
+import {Icon,stores,storeName,storeIcon,isService,displayName,SkillText} from './shared'
+import {evidenceText,Evidence} from './learning'
 
 const time=value=>new Date(value).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})
 const detailNames={semantic:'Learned facts and preferences',session:'Unexpired Redis sessions',episodic:'Completed conversations across sessions',customers:'Registered demo accounts and delivery addresses',orders:'Current order records',skills:'Shared by every agent and customer'}
@@ -13,8 +13,7 @@ function FullRecord({row}){
 
 function Record({store,row,active}){
  if(store==='skills')return <section className="recipe">
-   <h3><Icon name="skills" size={18}/>{displayName(row.file.replace(/\.md$/,'').replaceAll('_',' '))}</h3>
-   <code>{row.file}</code><p>{row.instructions}</p>
+   <code>{row.file}</code><SkillText text={row.instructions}/>
  </section>
  if(store==='customers')return <section className="record account">
     <div className="record-meta">
@@ -35,8 +34,8 @@ function Record({store,row,active}){
  const name=displayName(row.customer)
  let title,meta,detail
  if(store==='semantic'){
-    title=row.evidence?displayName(row.evidence.base)+' → '+row.value:displayName(row.field)+' → '+row.value
-    meta=(row.evidence?'Inferred by learner':'Explicitly stated')+' · '+time(row.changed)
+    title=row.evidence?.kind?row.value:displayName(row.evidence?.base||row.field)+' → '+row.value
+    meta=(row.evidence?'Inferred '+(row.evidence.kind||'preference')+' · Learner':'Explicitly stated')+' · '+time(row.changed)
     detail=row.evidence?evidenceText(row.evidence):'Source request · '+row.source
  }else if(store==='session'){
     title='Session '+row.session.slice(0,6)+(active?' · Current':'')
@@ -45,7 +44,7 @@ function Record({store,row,active}){
     detail=[s.active&&'Order #'+s.active,s.pending&&'Pending '+s.pending.kind,s.choose&&'Choosing an order',s.recent?.at(-1)?.user].filter(Boolean).join(' · ')
  }else if(store==='episodic'){
     title=row.question
-    meta=time(row.created)+' · Agent '+row.agent+' · Session '+row.session.slice(0,6)
+    meta='Episode #'+row.seq+' · '+time(row.created)+' · Agent '+row.agent+' · Session '+row.session.slice(0,6)
     detail=row.answer
  }else{
     title='#'+row.number+' · '+row.item+' × '+row.quantity
@@ -55,6 +54,7 @@ function Record({store,row,active}){
  return <section className="record">
     <div className="record-meta"><span className="customer-tag">{name}</span><span>{meta}</span></div>
     <h3>{title}</h3><p className={store==='semantic'?'source-ref':''}>{detail}</p>
+    {row.evidence&&<Evidence item={row.evidence}/>}
     <FullRecord row={row}/>
  </section>
 }

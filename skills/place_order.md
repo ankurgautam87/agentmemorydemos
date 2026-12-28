@@ -1,2 +1,17 @@
-Resolve the item, quantity and delivery window. Prefer the saved window unless overridden. Use the registered home address by default or the work address if requested. Show the full delivery address, item, quantity and time window in the draft and request confirmation. Only report success with a confirmed new order number.
-Keep explicitly requested products together in one draft. An inferred pairing is an optional suggestion. Add the companion only after an explicit request, then confirm the revised draft.
+# Place an order
+
+## Steps
+
+1. Identify the requested products and quantities.
+2. Use the requested delivery window or the saved preference.
+3. Look up the registered home or work address in Customer Service.
+4. Show the complete draft with items, quantities, address and time window.
+5. Ask the customer to confirm or decline.
+6. Report success only when the server returns the new order number.
+
+## Rules
+
+- Default to the home address unless the customer requests work.
+- Keep explicitly requested items together in one draft.
+- Offer a learned add-on separately. Wait for the customer to choose it.
+- Ask for confirmation again after changing a draft.

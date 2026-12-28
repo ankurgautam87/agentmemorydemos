@@ -63,3 +63,9 @@ CREATE TABLE IF NOT EXISTS learning_clock (
     seconds int NOT NULL,
     last_scan timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+
+CREATE TABLE IF NOT EXISTS learning_activity (
+    owner text PRIMARY KEY,
+    through_seq bigint NOT NULL,
+    started_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);

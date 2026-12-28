@@ -95,8 +95,10 @@ class Memory:
         rows = self.db.execute("SELECT field,value,evidence FROM profile WHERE owner=%s ORDER BY field",
                                (self.owner,)).fetchall()
         self.profile = {r["field"]:r["value"] for r in rows if r["evidence"] is None}
-        self.pairings = {r["evidence"]["base"]:r["value"] for r in rows if r["evidence"]}
-        observed = {**self.profile, **{"usually with "+k:v for k,v in self.pairings.items()}}
+        self.inferred = {r["field"]:dict(kind=r["evidence"].get("kind","preference"),
+                                  value=r["value"],confidence=r["evidence"].get("confidence"))
+                         for r in rows if r["evidence"]}
+        observed = {**self.profile, **{k:v["value"] for k,v in self.inferred.items()}}
         self.record("semantic","read","Saved facts and preferences" if observed else "No saved preferences",observed)
 
     def customer(self):

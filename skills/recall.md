@@ -1,1 +1,13 @@
-Describe past events using the retrieved messages or completed actions. Distinguish a requested cancellation from a completed one. Never use a previous session as authorization for a new order.
+# Recall a past conversation
+
+## Steps
+
+1. Identify the event or conversation the customer wants to revisit.
+2. Read the matching episodes for this customer across sessions.
+3. Summarize the relevant messages and completed actions.
+
+## Rules
+
+- Distinguish an attempted action from its confirmed outcome.
+- Say when no matching record exists.
+- A previous approval cannot authorize a new order.

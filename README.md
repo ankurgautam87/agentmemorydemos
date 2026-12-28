@@ -1,6 +1,6 @@
 # Agentic Memory Demo
 
-Follow a customer conversation across three interchangeable chat agents. A fourth agent periodically reviews confirmed purchases for recurring preferences. Save a delivery preference with one agent, cancel an order with another, then start a new session and ask for the same item at your usual time. The interface shows **which agent handled each turn, what it read, and what it changed**.
+Follow a customer conversation across three interchangeable chat agents. A fourth agent periodically reviews each customer's messages and completed actions for recurring facts and preferences. Save a delivery preference with one agent, cancel an order with another, then start a new session and ask for the same item at your usual time. The interface shows **which agent handled each turn, what it read, and what it changed**.
 
 This demo makes **real, billable OpenAI API calls**. Customers, orders and fulfillment are fictional. Use sample data only. No purchase, payment or notification leaves the demo.
 
@@ -23,7 +23,7 @@ chmod 600 .env.local
 
 Open `.env.local` in a local text editor. Set `OPENAI_API_KEY` to your [OpenAI Platform key](https://platform.openai.com/api-keys). Leave `OPENAI_MODEL=gpt-6-luna` to use the demo default, or choose a model available to your project that supports the Responses API and function tools.
 
-Keep the key server-side. Git and the Docker build context exclude `.env.local`. The worker processes read it at runtime. Messages, relevant memory and tool results can go to OpenAI. Each chat turn can make multiple model calls. The learning agent can also make billable calls for new qualifying patterns, even with the browser closed. Set `LEARNING_INTERVAL_SECONDS=0` before starting to disable it.
+Keep the key server-side. Git and the Docker build context exclude `.env.local`. The worker processes read it at runtime. Messages, relevant memory and tool results can go to OpenAI. Each chat turn can make multiple model calls. The learning agent can also make billable calls when new turns are ready for review, even with the browser closed. Set `LEARNING_INTERVAL_SECONDS=0` before starting to disable it.
 
 ### 2A. Docker Compose
 
@@ -93,9 +93,9 @@ flowchart LR
     K --> T
     C --> T
     T <--> O
-    E -->|Confirmed order actions| L["Scheduled learning agent"]
-    L <-->|Evaluate candidates| AI
-    L -->|Inferred pairings and evidence| P
+    E -->|Messages, timestamps and actions| L["Scheduled learning agent"]
+    L <-->|Discover recurring patterns| AI
+    L <-->|Facts, preferences and evidence| P
 ```
 
 Each worker runs the **same instructions and tools**. The per-turn logic and both business services execute inside the selected worker. The diagram shows logical responsibilities. All PostgreSQL tables share one database. Redis and the Markdown skill library are shared across workers. The separate [learning agent](learner.py) runs on a timer outside the chat rotation.
@@ -104,7 +104,7 @@ Each worker runs the **same instructions and tools**. The per-turn logic and bot
 | --- | --- | --- |
 | Session memory | Redis state per browser, customer and session, with a 30-minute idle expiry | Last three exchanges, active order, choices and pending confirmation |
 | Episodic memory | PostgreSQL `episodes` with completed turns, actions, traces and session checkpoints | Which item did I cancel last time? |
-| Semantic memory | PostgreSQL `profile` with explicit preferences, inferred pairings and their evidence | Maya prefers evening deliveries |
+| Semantic memory | PostgreSQL `profile` with explicit and inferred facts, preferences and supporting evidence | Maya prefers evening deliveries |
 | Skill store | Shared read-only procedures in [skills/](skills/) | Check a delay, save a preference, cancel, order or recall a past action |
 | Customer Service | Registered records in PostgreSQL `customers` | Maya Rao, C001, Gold, home and work addresses |
 | Order Service | Current fulfillment state in PostgreSQL `orders` | Order #501 is preparing and 30 minutes late |
@@ -136,28 +136,39 @@ Start with **Maya** in a fresh browser profile. Each customer begins with coffee
 
 **Show tools and technology.** Switch on **Show tech** in Request flow to see the selected worker's tool calls in order and the technologies behind the diagram. Expand **All agent tools** to compare the six available functions with the calls that ran. The OpenAI Agents SDK reports tool names as it invokes them. The demo saves names with the episode for replay. Older turns without that information are labeled. Confirmations run on the server and can change an order without a model tool call. **Hide tech** returns to the read/write inspector.
 
-**Inspect the data.** Expand a row in **Turn activity** for the values used on that turn. Click any store or service for a current, read-only view. **Customer Service** opens both fictional accounts, with search, a customer filter, membership, account status, contact details and addresses. **Skills** opens every procedure. The current chat restores its latest 50 turns on reload. Episodic memory shows the full saved history.
+**Inspect the data.** Expand a row in **Turn activity** for the values used on that turn. Click any store or service for a current, read-only view. **Customer Service** opens both fictional accounts, with search, a customer filter, membership, account status, contact details and addresses. **Skills** opens the Markdown library with numbered steps and bulleted rules. The same instructions appear in expanded skill reads. The current chat restores its latest 50 turns on reload. Episodic memory shows the full saved history.
 
 **Privacy and persistence.** A random HTTP-only cookie separates browser profiles. Use the same browser and hostname to continue. New sessions keep past episodes, learned preferences and business records. The inspector can browse both fictional customers within that browser. An agent can access only the selected customer's records. This local demo uses sample database credentials and has no production authentication. Keep it on loopback and use fictional data.
 
 ## Automatic learning
 
-Try this with a fresh demo customer. Leave the application running throughout.
+The green **Learner** node sits above the three chat agents. Its dashed connections lead to Episodic and Semantic memory. It runs independently of NGINX. The label shows its schedule or live status.
 
-1. Send “Order a coffee and a cookie together.” Check both items are in the same draft, then send **Confirm**. Repeat twice for three distinct orders. You can change sessions between purchases.
-2. Open **Learner** in Request flow. It shows the last scan, pending changes and the selected customer's latest five reviews. Wait for the next scan and model response.
-3. Open **Semantic memory** from that panel. An accepted pairing is marked **Inferred by learner** with its order numbers and frequency. Explicit preferences are labeled separately.
-4. Start a new session and send “Order a coffee.” A learned pairing produces an optional **Add cookie** button. **Confirm** keeps the coffee-only draft. **Add cookie** revises it and still requires confirmation. **No** discards it.
+1. Choose one demo customer. Across three sessions, ask for different order updates in a two-column table each time. Avoid asking the agent to save a permanent preference.
+2. Click **Learner**. When the next scan completes, the flow replays the latest review. The inspector shows up to five recent reviews, including whether Semantic memory changed.
+3. Expand **Source turns** for the supporting quotes and dates. Click **Episodic** to find the original conversation by episode number. Click **Semantic** to compare an inference with an explicitly saved value.
+4. Select **Back to chat** and try a related request without specifying a format. A chat agent can use a learned preference across sessions. Different customers have independent profiles.
+
+A second example is a recurring item combination. Place and confirm the same two products together three times. If a later order matches a learned combination, the chat agent can suggest a companion item. Adding it requires an explicit choice, followed by another confirmation. No real order is submitted.
+
+### What qualifies for Semantic memory?
+
+| Case | Treatment |
+| --- | --- |
+| An explicit, stable statement such as “I prefer evening deliveries” | The chat agent can save it immediately with a source request. |
+| A repeated, useful observation such as “Our library has two branches” | The learner can propose a **fact** with supporting episodes. |
+| A recurring choice, habit or communication style | The learner can propose a **preference**. A specific request takes priority. |
+| A one-time request or a pending transaction | It stays in the conversation or active session. |
+| A registered address, contact detail or membership tier | Customer Service remains the source of truth. |
 
 ### How the learner decides
 
-- A separate Python process scans PostgreSQL every 60 seconds by default. Configure `LEARNING_INTERVAL_SECONDS` in `.env.local` and restart the stack. Positive values have a 10-second minimum. Zero disables future scans. Stopping the stack also stops the learner.
-- It checks the episodic log for new confirmed purchases or cancellations per browser and customer. A checkpoint skips unchanged histories. Drafts, seeded orders and cancelled orders provide no evidence. The window contains up to 30 recent eligible orders across sessions.
-- The demo treats a bundle as one order with the main item first, for example `coffee + cookie`. Each distinct order counts once. Three pairings and at least 75% of orders containing the main item are required. Separate orders are not combined into one basket.
-- Only qualifying candidates trigger an OpenAI review. The agent receives normalized product lists and counts. It can accept or reject candidate IDs. The server limits each main item to one companion and supplies the evidence. A model cannot create an unsupported product or edit an explicitly saved fact.
-- Accepted pairings are written to the semantic `profile` with evidence and the model name. A later cancellation or change in frequency can retire an inference. Reviews are recorded in `learning_reviews`. A failed model decision is shown in the Learner panel and a later order change triggers a new attempt.
-
-This is application memory. The model's weights stay unchanged.
+- A separate Python process scans for new completed turns every 60 seconds by default. Configure `LEARNING_INTERVAL_SECONDS` in `.env.local` and restart. Positive intervals have a ten-second minimum. Zero disables the learner. Unchanged histories incur no new review calls. The first run of this version also reviews eligible histories from the earlier version.
+- For each changed customer it reads up to 50 recent episodes across sessions and their current semantic records. OpenAI sees a limited projection of customer messages, timestamps, local session labels, and actions. The projection omits agent replies, traces, registration records and structured shipping addresses. Text filtering is best effort. Keep demo messages fictional.
+- The model discovers topics and proposes its own keys, fact or preference classification, values, confidence and episode citations. There is no list of product combinations or predefined learning topics. These are model judgments and can be wrong.
+- For a new or revised inference the server requires at least three distinct supporting episodes and model confidence of at least 80%. It matches quotes against the selected customer's review input, checks for conflicting citations and applies privacy and size checks. These checks verify provenance. They cannot guarantee the interpretation or independence of every observation.
+- The model can retire a previous inference with cited counterevidence. Explicit fields are protected. Omitting a prior memory leaves it unchanged. The server discards a stale result if new chat activity arrived during review. Reviews and their outcomes are stored in `learning_reviews`. Failed model calls leave semantic memory intact and new activity triggers another review.
+- The three chat agents read the same inferred memory as tentative context. It never authorizes a purchase. The model's weights stay unchanged.
 
 ## Tests
 
@@ -173,7 +184,7 @@ Run the following from the repository root with the native virtual environment. 
 # Optional live integration test with six billable turns
 .venv/bin/python -B smoke.py
 
-# Optional billable test with eight chat turns and a scheduled model review
+# Optional billable test with eleven chat turns and scheduled reviews for two customers
 .venv/bin/python -B smoke_learning.py
 ```
 

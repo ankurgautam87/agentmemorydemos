@@ -53,6 +53,12 @@ class StoreTests(unittest.TestCase):
         skills=self.client.get("/api/stores/skills").raise_for_status().json()["records"]
         self.assertEqual({s["file"]:s["instructions"] for s in skills},
                          {p.name:p.read_text().strip() for p in Path("skills").glob("*.md") if not p.is_symlink()})
+        for skill in skills:
+            text=skill["instructions"]
+            self.assertTrue(text.startswith("# "),skill["file"])
+            self.assertIn("\n## Steps\n",text)
+            self.assertIn("\n1. ",text)
+            self.assertIn("\n- ",text)
 
 if __name__=="__main__":
     unittest.main()

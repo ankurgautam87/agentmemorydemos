@@ -25,6 +25,12 @@ def main():
         def status(customer):
             return client.get("/api/learning",params=dict(customer=customer)).raise_for_status().json()
 
+        for message in (
+            "For the pottery workshop I run, show me the status of order #501 in a two-column table.",
+            "I'm preparing my pottery workshop. Put the delay for #502 in a two-column table.",
+            "For my upcoming pottery workshop, compare orders #501 and #502 in a two-column table.",
+        ):
+            send(start("arjun"), message)
         start("maya")
         seconds=status("maya")["clock"]["seconds"]
         assert seconds>0,"Enable the learner before testing."
@@ -38,21 +44,26 @@ def main():
         deadline=time.monotonic()+2*seconds+60
         while time.monotonic()<deadline:
             state=status("maya")
-            if state["reviews"] and not state["pending"]:
+            if state["reviews"] and not state["pending"] and not status("arjun")["pending"]:
                 break
             time.sleep(2)
         assert not state["pending"]
         report=state["reviews"][0]["report"]
         print(report,flush=True)
-        assert report["model"] and report["saved"][0]["extra"]=="cookie"
-        assert sorted(report["saved"][0]["orders"])==[503,504,505]
-        assert not status("arjun")["reviews"]
+        assert report["model"]
         rows=client.get("/api/stores/semantic").raise_for_status().json()["records"]
-        assert len(rows)==1 and rows[0]["customer"]=="maya" and rows[0]["evidence"]["base"]=="coffee"
+        learned=[r for r in rows if r["evidence"]]
+        maya=[r for r in learned if r["customer"]=="maya"]
+        arjun=[r for r in learned if r["customer"]=="arjun"]
+        print("Non-order patterns",[(r["evidence"]["kind"],r["value"]) for r in arjun],flush=True)
+        assert any("cookie" in r["value"].lower() for r in maya)
+        assert any("table" in r["value"].lower() or "column" in r["value"].lower() for r in arjun)
+        assert all("cookie" not in r["value"].lower() for r in arjun)
+        assert all(len(r["evidence"]["support"])>=3 for r in learned)
         context=start("maya")
         followup=send(context,"Please order a coffee.")
         draft=followup[-1]["data"]["pending"]
-        assert draft["offer"]=="cookie" and "cookie" not in draft["item"].lower()
+        assert "cookie" in draft.get("offer","") and "cookie" not in draft["item"].lower()
         revised=send(context,"Add cookie")
         assert "cookie" in revised[-1]["data"]["pending"]["item"].lower()
         assert not any(e["store"]=="orders" and e["op"]=="write" for e in followup+revised)

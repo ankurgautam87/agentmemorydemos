@@ -50,3 +50,21 @@ export function describe(e){
  if(e.store==='orders'&&d?.status)return e.label+' · '+d.status
  return e.label
 }
+
+// Render the heading, numbered step and bullet syntax used in the skill library.
+// React escapes the text. No raw HTML or Markdown-generated scripts are accepted.
+export function SkillText({text}){
+ const blocks=[]
+ for(const line of text.split('\n')){
+   if(!line.trim())continue
+   const type=line.startsWith('## ')?'h4':line.startsWith('# ')?'h3':
+      /^\d+\. /.test(line)?'ol':line.startsWith('- ')?'ul':'p'
+   const value=line.replace(/^(?:##? |\d+\. |- )/,'')
+   const previous=blocks.at(-1)
+   if((type==='ol'||type==='ul')&&previous?.type===type)previous.lines.push(value)
+   else blocks.push({type,lines:[value]})
+ }
+ return <div className="skill-text">{blocks.map(({type:Tag,lines},i)=>
+  <Tag key={i}>{Tag==='ol'||Tag==='ul'?lines.map((line,j)=><li key={j}>{line}</li>):lines[0]}</Tag>
+ )}</div>
+}

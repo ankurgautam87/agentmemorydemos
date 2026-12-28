@@ -4,7 +4,7 @@ import {createRoot} from 'react-dom/client'
 import {Icon,displayName} from './shared'
 import {Flow, Inspector} from './flow'
 import {StoreBrowser} from './browser'
-import {Learning} from './learning'
+import {Learning,useLearning,reviewTrace} from './learning'
 
 function getSession(customer,reset=false){
  const key='memory-demo-'+customer
@@ -41,6 +41,7 @@ function App(){
  }
  const [customer,setCustomer]=useState(()=>localStorage.getItem('demo-customer')==='arjun'?'arjun':'maya')
  const [store,setStore]=useState(null)
+ const [learning,setLearning]=useState(false)
  const name=displayName(customer)
  const [session,setSession]=useState(()=>getSession(customer))
  const [turns,setTurns]=useState([]),[index,setIndex]=useState(-1)
@@ -49,6 +50,9 @@ function App(){
  const [loading,setLoading]=useState(true), [warning,setWarning]=useState('')
  const box=useRef(),input=useRef(),sending=useRef(false)
  const current=turns[index], last=turns.at(-1)
+ const learner=useLearning(customer,!loading,last?.request+(last?.pending?'busy':''))
+ const review=learner?.reviews?.[0]
+ const flowTurn=learning?{agent:'learner',trace:reviewTrace(review)}:current
  const blocked=busy||loading
  const url='/api/history?customer='+customer+'&session='+session
  async function load(){
@@ -69,7 +73,7 @@ function App(){
  useEffect(()=>{if(box.current)box.current.scrollTop=box.current.scrollHeight},[turns.length,last?.answer,last?.error,orders.length,busy])
  async function send(message,retry){
    if(sending.current||blocked||!message.trim())return
-   sending.current=true;setBusy(true);setDraft('')
+   sending.current=true;setBusy(true);setDraft('');setLearning(false)
    let turn={question:message.trim(),pending:true,request:retry||crypto.randomUUID(),trace:[],tools:[]}
    const before=retry?turns.slice(0,-1):turns
    const refresh=()=>setTurns([...before,turn])
@@ -116,7 +120,9 @@ function App(){
     <button className="new" disabled={blocked} onClick={()=>setSession(getSession(customer,true))}><Icon name="add" size={17}/>New session</button></div>
   </div></header>
   <main>
-   <Flow key={current?.request||session} turn={current} index={index} name={name} session={session} openStore={setStore} tech={tech} toggleTech={toggleTech}/>
+   <Flow key={learning?'learner-'+customer+'-'+review?.through_seq:current?.request||session}
+      turn={flowTurn} index={index} name={name} session={session} openStore={setStore}
+      tech={tech} toggleTech={toggleTech} learner={learner} toggleLearning={()=>setLearning(!learning)}/>
    <section className="panel chat">
     <div className="panel-header"><h2>Customer support</h2><span className="session-id">Session {session.slice(0,6)}</span></div>
     {warning&&<div role="alert">{warning}</div>}
@@ -131,7 +137,7 @@ function App(){
      </div>}
      {turns.map((t,i)=><article className={index===i?'selected':''} key={t.request}>
       <div className="message">{t.question}</div>
-      <button className="inspect-turn" aria-label={'Inspect turn '+(i+1)} aria-pressed={index===i} onClick={()=>{setIndex(i);window.scrollTo(0,0)}}>
+      <button className="inspect-turn" aria-label={'Inspect turn '+(i+1)} aria-pressed={!learning&&index===i} onClick={()=>{setLearning(false);setIndex(i);window.scrollTo(0,0)}}>
        <Icon name="agent" size={17}/>{t.agent?'Agent '+t.agent:'Routing…'}<span>· Turn {i+1}</span>
        <span className="inspect-text">{index===i?'':'Inspect'}</span>
       </button>
@@ -153,9 +159,10 @@ function App(){
       <div className="note">Demo data only · Messages go to OpenAI</div>
     </form>
    </section>
-   <Inspector turn={current} index={index} name={name} tech={tech} model={model}/>
-   {store==='learning'?<Learning customer={customer} onClose={()=>setStore(null)} openStore={setStore}/>:
-    store&&<StoreBrowser store={store} onClose={()=>setStore(null)} session={session} customer={customer} refreshKey={last?.answer}/>}
+   {learning?<Learning state={learner} name={name} openStore={setStore} close={()=>setLearning(false)} tech={tech}/>:
+     <Inspector turn={current} index={index} name={name} tech={tech} model={model}/>}
+   {store&&<StoreBrowser store={store} onClose={()=>setStore(null)} session={session} customer={customer}
+     refreshKey={last?.answer+(store==='semantic'?review?.through_seq:'')}/>}
   </main>
  </>
 }

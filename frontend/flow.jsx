@@ -1,5 +1,6 @@
 import React, {useEffect,useRef,useState} from 'react'
-import {Icon, groups, stores, storeName, storeIcon, describe} from './shared'
+import {Icon, groups, stores, storeName, storeIcon, describe, SkillText} from './shared'
+import {scanLabel} from './learning'
 
 const workers=[1,2,3]
 // Keep operation timing aligned with the packet animation in style.css.
@@ -36,11 +37,13 @@ function Connections({board,agent,event,step,playing,paused}){
        })
        return {id,fork,trunk:curve(hub,fork),leaves}
      })
+     const learner=Object.fromEntries(['episodic','semantic'].map(key=>
+        [key,curve(anchor('learner',true),anchor(key,false))]))
      setLines({
        customer:start.width&&router.width?curve(start,anchor('proxy',false)):null,
        in:source.width?workers.map(i=>curve(source,anchor(i,false))):[],
        from:workers.map(i=>curve(anchor(i,true),hub)),
-       dest,hub,forks
+       dest,hub,forks,learner
      })
    }
    measure()
@@ -50,10 +53,12 @@ function Connections({board,agent,event,step,playing,paused}){
    return ()=>observer.disconnect()
  },[board])
  if(!lines)return null
- const route=agent&&lines.in[agent-1]
- const path=agent&&event?lines.from[agent-1]+lines.dest[event.store]:null
+ const learning=agent==='learner'
+ const route=!learning&&agent&&lines.in[agent-1]
+ const path=agent&&event?(learning?lines.learner[event.store]:lines.from[agent-1]+lines.dest[event.store]):null
  return <svg className={'links'+(paused?' frozen':'')} aria-hidden="true">
-   {lines.customer&&<path d={lines.customer} className={agent?'connected':''}/>}
+   <g opacity={learning?.25:1}>
+   {lines.customer&&<path d={lines.customer} className={agent&&!learning?'connected':''}/>}
    {lines.in.map((d,i)=><path key={'route'+i} d={d} className={i+1===agent?'connected':''}/>)}
    {lines.from.map((d,i)=><path key={'branch'+i} d={d}/>)}
    {lines.forks.map(({id,fork,trunk,leaves})=><g key={id} className={id}>
@@ -62,6 +67,8 @@ function Connections({board,agent,event,step,playing,paused}){
      <circle cx={fork.x} cy={fork.y} r="3.5"/>
    </g>)}
    <circle cx={lines.hub.x} cy={lines.hub.y} r="3.7" fill="#a7b7d1"/>
+   </g>
+   {Object.entries(lines.learner).map(([id,d])=><path key={id} d={d} className={'learner-link'+(learning?' focused':'')}/>)}
    {playing&&step===-1&&route&&<path d={route} pathLength="100" className="beam route-beam"/>}
    {path&&<g key={step} className={'beam-group op-'+event.op}>
       <path d={path} className="lit"/>
@@ -77,10 +84,11 @@ function PlaybackButton({icon,label,click,disabled,caption}){
  </button>
 }
 
-export function Flow({turn,index,name,session,openStore,tech,toggleTech}){
+export function Flow({turn,index,name,session,openStore,tech,toggleTech,learner,toggleLearning}){
  const board=useRef()
  const trace=turn?.trace||[], agent=turn?.agent
- const [step,setStep]=useState(-1)
+ const learning=agent==='learner'
+ const [step,setStep]=useState(learning?0:-1)
  const [paused,setPaused]=useState(false)
  const [cycle,setCycle]=useState(0)
  const [manual,setManual]=useState(false)
@@ -103,20 +111,17 @@ export function Flow({turn,index,name,session,openStore,tech,toggleTech}){
     }
  },[step,running,paused,cycle])
  const replay=()=>{
-    setCycle(n=>n+1);setStep(-1);setManual(true);setPaused(false)
+    setCycle(n=>n+1);setStep(learning?0:-1);setManual(true);setPaused(false)
  }
  const seek=i=>{setStep(i);setPaused(true);setManual(true)}
  const total=trace.length
  const stage=finished?'Complete':paused?'Paused':turn?.pending&&!manual?'Live':'Playback'
  return <section className={'panel flow'+(tech?' tech-on':'')} aria-label="Request flow">
   <div className="flow-title">
-    <h2>Request flow</h2>
-    {turn&&<span className="flow-context">{name} · Turn {index+1}</span>}
+    <h2>{learning?'Learning flow':'Request flow'}</h2>
+    {turn&&<span className="flow-context">{name} · {learning?'Latest review':'Turn '+(index+1)}</span>}
     <div className="legend"><span>Read</span><span>Write</span></div>
     <div className="playback">
-      <button type="button" className="control learner-btn" title="Background learning agent" onClick={()=>openStore('learning')}>
-        <Icon name="agent" size={16}/><span>Learner</span>
-      </button>
       <button type="button" className="control tech-switch" title="Tools and technology"
         aria-pressed={tech} aria-controls="inspector" onClick={toggleTech}>
         <Icon name="code" size={16}/><span>{tech?'Hide tech':'Show tech'}</span>
@@ -134,7 +139,14 @@ export function Flow({turn,index,name,session,openStore,tech,toggleTech}){
     <div className="proxy flow-node" data-node="proxy">
       <Icon name="proxy" size={20}/><div><strong>NGINX</strong><small>Round robin</small></div>
     </div>
-    <div className="agents">{workers.map(i=>
+    <div className="agents">
+     <button type="button" className="agent-box flow-node learner-node" data-node="learner"
+       onClick={toggleLearning} aria-label="Learning agent" aria-pressed={learning}
+       title="Inspect the background learner">
+       <Icon name="agent" size={19}/><div><strong>Learner</strong><small>{scanLabel(learner)}</small></div>
+       {learner?.active&&<span className="dot live"/>}
+     </button>
+     {workers.map(i=>
       <div key={i} data-node={i} className={'agent-box flow-node'+(agent===i?' selected-agent':'')}>
         <Icon name="agent" size={19}/><div><strong>Agent {i}</strong>{tech&&<small>FastAPI</small>}</div>
         {agent===i&&<span className={'dot'+(turn.pending?' live':'')}/>}
@@ -157,12 +169,12 @@ export function Flow({turn,index,name,session,openStore,tech,toggleTech}){
     </div>
   </div>
   <div className="flow-footer">
-   {turn?<><span className="flow-status">{turn.error&&finished?'Failed':stage}</span>
+   {learning&&!total?<span>Waiting for a review · {scanLabel(learner)}</span>:turn?<><span className="flow-status">{turn.error&&finished?'Failed':stage}</span>
    <span className="flow-counter">{Math.max(0,Math.min(step+1,total))} / {total}</span>
    <div className="flow-message" role="status">{event?<><span className={'badge '+event.op}>{event.op}</span>
-      <b>{storeName(event.store)}</b>{tech&&event.tool&&<code>{event.tool}</code>}<span>{describe(event)}</span></>:
+      <b>{storeName(event.store)}</b>{tech&&event.tool&&<code>{event.tool}</code>}<span>{learning?event.label:describe(event)}</span></>:
      (!agent?'Routing request…':step===-1?'NGINX assigned Agent '+agent:turn.pending?'Agent '+agent+' is working…':
-       'Agent '+agent+' · '+trace.filter(e=>e.op==='read').length+' reads · '+trace.filter(e=>e.op==='write').length+' writes')}</div>
+       (learning?'Learner':'Agent '+agent)+' · '+trace.filter(e=>e.op==='read').length+' reads · '+trace.filter(e=>e.op==='write').length+' writes')}</div>
    <div className="step-controls">
     <PlaybackButton icon="prev" label="Previous operation" click={()=>seek(step-1)} disabled={step<=0}/>
     <PlaybackButton icon="chevron" label="Next operation" click={()=>seek(step+1)} disabled={step>=total-1}/>
@@ -224,7 +236,7 @@ export function Inspector({turn,index,name,tech,model}){
      <span className="event-label">{describe(e)}</span><Icon name="chevron" size={14}/></summary>
      <div className="record-body">
       <div><strong>{e.store==='skills'?'Shared skill':name}</strong> · {e.label}</div>
-      <pre>{typeof e.data==='string'?e.data:JSON.stringify(e.data,null,2)}</pre>
+      {e.store==='skills'?<SkillText text={e.data}/>:<pre>{typeof e.data==='string'?e.data:JSON.stringify(e.data,null,2)}</pre>}
      </div>
     </details>)}
    </div>}

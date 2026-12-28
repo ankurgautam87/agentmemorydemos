@@ -12,9 +12,14 @@ class StoreTests(unittest.TestCase):
         self.addCleanup(self.client.close)
 
     def test_scope(self):
+        self.assertEqual(self.client.get("/api/learning?customer=maya").status_code,401)
         self.assertEqual(self.client.get("/api/stores/episodic").status_code,401)
         self.assertEqual(self.client.get("/api/stores/customers").status_code,401)
         self.client.cookies.set("demo_owner",secrets.token_hex(24))
+        status=self.client.get("/api/learning?customer=maya").raise_for_status().json()
+        self.assertEqual(status["reviews"],[])
+        self.assertFalse(status["pending"])
+        self.assertEqual(self.client.get("/api/learning?customer=unknown").status_code,422)
         self.assertEqual(self.client.get("/api/stores/private").status_code,422)
         self.assertEqual(self.client.get("/api/stores/session",headers={"Origin":"http://elsewhere.invalid"}).status_code,403)
         for store in ("session","episodic","semantic","orders","customers"):

@@ -1,10 +1,10 @@
 # Agentic Memory Demo
 
-Follow a customer conversation across three interchangeable AI agents. Save a delivery preference with one agent, cancel an order with another, then start a new session and ask for the same item at your usual time. The interface shows **which agent handled each turn, what it read, and what it changed**.
+Follow a customer conversation across three interchangeable chat agents. A fourth agent periodically reviews confirmed purchases for recurring preferences. Save a delivery preference with one agent, cancel an order with another, then start a new session and ask for the same item at your usual time. The interface shows **which agent handled each turn, what it read, and what it changed**.
 
 This demo makes **real, billable OpenAI API calls**. Customers, orders and fulfillment are fictional. Use sample data only. No purchase, payment or notification leaves the demo.
 
-[Setup and run](#setup-and-run) · [Architecture](#architecture) · [Demo walkthrough](#demo-walkthrough) · [Tests](#tests) · [Troubleshooting](#troubleshooting)
+[Setup and run](#setup-and-run) · [Architecture](#architecture) · [Demo walkthrough](#demo-walkthrough) · [Automatic learning](#automatic-learning) · [Tests](#tests) · [Troubleshooting](#troubleshooting)
 
 ## Setup and run
 
@@ -23,7 +23,7 @@ chmod 600 .env.local
 
 Open `.env.local` in a local text editor. Set `OPENAI_API_KEY` to your [OpenAI Platform key](https://platform.openai.com/api-keys). Leave `OPENAI_MODEL=gpt-6-luna` to use the demo default, or choose a model available to your project that supports the Responses API and function tools.
 
-Keep the key server-side. Git and the Docker build context exclude `.env.local`. The worker processes read it at runtime. Messages, relevant memory and tool results can go to OpenAI. Each chat turn can make multiple model calls.
+Keep the key server-side. Git and the Docker build context exclude `.env.local`. The worker processes read it at runtime. Messages, relevant memory and tool results can go to OpenAI. Each chat turn can make multiple model calls. The learning agent can also make billable calls for new qualifying patterns, even with the browser closed. Set `LEARNING_INTERVAL_SECONDS=0` before starting to disable it.
 
 ### 2A. Docker Compose
 
@@ -33,7 +33,7 @@ Start Docker, then run the following from the repository root.
 docker compose up --build
 ```
 
-Compose builds the React interface and starts NGINX, three FastAPI workers, Redis and PostgreSQL. All six services run locally. Only NGINX publishes a host port, bound to loopback. Use `docker compose ps` in another terminal to check readiness.
+Compose builds the React interface and starts NGINX, three FastAPI workers, a learning agent, Redis and PostgreSQL. All seven services run locally. Only NGINX publishes a host port, bound to loopback. Use `docker compose ps` in another terminal to check readiness.
 
 Stop with Ctrl+C, then run `docker compose down` to remove the containers. The named PostgreSQL volume retains the demo data.
 
@@ -93,15 +93,18 @@ flowchart LR
     K --> T
     C --> T
     T <--> O
+    E -->|Confirmed order actions| L["Scheduled learning agent"]
+    L <-->|Evaluate candidates| AI
+    L -->|Inferred pairings and evidence| P
 ```
 
-Each worker runs the **same instructions and tools**. The per-turn logic and both business services execute inside the selected worker. The diagram shows logical responsibilities. All PostgreSQL tables share one database. Redis and the Markdown skill library are shared across workers.
+Each worker runs the **same instructions and tools**. The per-turn logic and both business services execute inside the selected worker. The diagram shows logical responsibilities. All PostgreSQL tables share one database. Redis and the Markdown skill library are shared across workers. The separate [learning agent](learner.py) runs on a timer outside the chat rotation.
 
 | Component | What it owns | Example |
 | --- | --- | --- |
 | Session memory | Redis state per browser, customer and session, with a 30-minute idle expiry | Last three exchanges, active order, choices and pending confirmation |
 | Episodic memory | PostgreSQL `episodes` with completed turns, actions, traces and session checkpoints | Which item did I cancel last time? |
-| Semantic memory | PostgreSQL `profile` with explicit facts, preferences and source request IDs | Maya prefers evening deliveries |
+| Semantic memory | PostgreSQL `profile` with explicit preferences, inferred pairings and their evidence | Maya prefers evening deliveries |
 | Skill store | Shared read-only procedures in [skills/](skills/) | Check a delay, save a preference, cancel, order or recall a past action |
 | Customer Service | Registered records in PostgreSQL `customers` | Maya Rao, C001, Gold, home and work addresses |
 | Order Service | Current fulfillment state in PostgreSQL `orders` | Order #501 is preparing and 30 minutes late |
@@ -137,22 +140,44 @@ Start with **Maya** in a fresh browser profile. Each customer begins with coffee
 
 **Privacy and persistence.** A random HTTP-only cookie separates browser profiles. Use the same browser and hostname to continue. New sessions keep past episodes, learned preferences and business records. The inspector can browse both fictional customers within that browser. An agent can access only the selected customer's records. This local demo uses sample database credentials and has no production authentication. Keep it on loopback and use fictional data.
 
+## Automatic learning
+
+Try this with a fresh demo customer. Leave the application running throughout.
+
+1. Send “Order a coffee and a cookie together.” Check both items are in the same draft, then send **Confirm**. Repeat twice for three distinct orders. You can change sessions between purchases.
+2. Open **Learner** in Request flow. It shows the last scan, pending changes and the selected customer's latest five reviews. Wait for the next scan and model response.
+3. Open **Semantic memory** from that panel. An accepted pairing is marked **Inferred by learner** with its order numbers and frequency. Explicit preferences are labeled separately.
+4. Start a new session and send “Order a coffee.” A learned pairing produces an optional **Add cookie** button. **Confirm** keeps the coffee-only draft. **Add cookie** revises it and still requires confirmation. **No** discards it.
+
+### How the learner decides
+
+- A separate Python process scans PostgreSQL every 60 seconds by default. Configure `LEARNING_INTERVAL_SECONDS` in `.env.local` and restart the stack. Positive values have a 10-second minimum. Zero disables future scans. Stopping the stack also stops the learner.
+- It checks the episodic log for new confirmed purchases or cancellations per browser and customer. A checkpoint skips unchanged histories. Drafts, seeded orders and cancelled orders provide no evidence. The window contains up to 30 recent eligible orders across sessions.
+- The demo treats a bundle as one order with the main item first, for example `coffee + cookie`. Each distinct order counts once. Three pairings and at least 75% of orders containing the main item are required. Separate orders are not combined into one basket.
+- Only qualifying candidates trigger an OpenAI review. The agent receives normalized product lists and counts. It can accept or reject candidate IDs. The server limits each main item to one companion and supplies the evidence. A model cannot create an unsupported product or edit an explicitly saved fact.
+- Accepted pairings are written to the semantic `profile` with evidence and the model name. A later cancellation or change in frequency can retire an inference. Reviews are recorded in `learning_reviews`. A failed model decision is shown in the Learner panel and a later order change triggers a new attempt.
+
+This is application memory. The model's weights stay unchanged.
+
 ## Tests
 
 Run the following from the repository root with the native virtual environment. For a Docker-only setup, install Python 3.12+ locally and create the test environment with `python3 -m venv .venv` and `.venv/bin/python -m pip install -r requirements.txt`.
 
 ```sh
 # Order and confirmation logic, no server or OpenAI calls
-.venv/bin/python -B -m unittest -v test_orders
+.venv/bin/python -B -m unittest -v test_orders test_learning
 
 # Running stack, isolated browser identity, no OpenAI calls
 .venv/bin/python -B -m unittest -v test_browser
 
 # Optional live integration test with six billable turns
 .venv/bin/python -B smoke.py
+
+# Optional billable test with eight chat turns and a scheduled model review
+.venv/bin/python -B smoke_learning.py
 ```
 
-Run the live test without other chat traffic. It checks rotation, session handoff, cancellation, cross-session recall, registered address selection, order status, retry safety and customer isolation. It uses a separate browser identity. For frontend changes, run `npm ci` once and `npm run build` after edits. Rebuild the containers if using Docker.
+Run the live tests one at a time. The learning test waits for the actual scheduler and requires learning to be enabled. Run the six-turn test without other chat traffic. It checks rotation, session handoff, cancellation, cross-session recall, registered address selection, order status, retry safety and customer isolation. It uses a separate browser identity. For frontend changes, run `npm ci` once and `npm run build` after edits. Rebuild the containers if using Docker.
 
 ## Troubleshooting
 

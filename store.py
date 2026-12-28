@@ -92,9 +92,12 @@ class Memory:
             self.session = {}
         self.pending = self.session.pop("pending", None)
         self.choosing = self.session.pop("choose", None)
-        self.profile = {r["field"]: r["value"] for r in self.db.execute(
-            "SELECT field,value FROM profile WHERE owner=%s ORDER BY field", (self.owner,))}
-        self.record("semantic","read","Saved facts and preferences" if self.profile else "No saved preferences",self.profile.copy())
+        rows = self.db.execute("SELECT field,value,evidence FROM profile WHERE owner=%s ORDER BY field",
+                               (self.owner,)).fetchall()
+        self.profile = {r["field"]:r["value"] for r in rows if r["evidence"] is None}
+        self.pairings = {r["evidence"]["base"]:r["value"] for r in rows if r["evidence"]}
+        observed = {**self.profile, **{"usually with "+k:v for k,v in self.pairings.items()}}
+        self.record("semantic","read","Saved facts and preferences" if observed else "No saved preferences",observed)
 
     def customer(self):
         if self._registration is None:
@@ -209,7 +212,7 @@ def session_records(owners):
 
 # Only named, read-only projections are exposed. The owner token stays on the server.
 BROWSE_QUERIES = {
-    "semantic": """SELECT split_part(owner, ':', 2) AS customer, field, value, changed, source
+    "semantic": """SELECT split_part(owner, ':', 2) AS customer, field, value, changed, source, evidence
         FROM profile WHERE owner=ANY(%s) ORDER BY changed DESC, field""",
     "episodic": """SELECT split_part(owner, ':', 2) AS customer, seq, session, request, agent,
         question, answer, actions, trace, state, model, calls, tools, created

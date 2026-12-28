@@ -18,6 +18,7 @@ from store import ROOT, Memory, browse_store, cache, connect, seed
 
 load_dotenv(ROOT / ".env.local")
 from assistant import MODEL, respond
+from learner import learning_status
 
 AGENT = int(os.environ.get("AGENT_ID",1))
 PUBLIC_FIELDS = """request::text, agent, question, answer, trace, model, calls, tools, created::text"""
@@ -92,6 +93,14 @@ def records(request: Request, store: Literal["session","episodic","semantic","sk
     if not token:
         raise HTTPException(401,"Refresh the page to start a session.")
     return {"store": store, "records": browse_store(store,token,get_args(Customer))}
+
+
+@app.get("/api/learning")
+def learning(request: Request, customer: Customer):
+    token=identity(request)
+    if not token:
+        raise HTTPException(401,"Refresh the page to start a session.")
+    return learning_status(token+":"+customer)
 
 
 async def process(owner,t,emit):

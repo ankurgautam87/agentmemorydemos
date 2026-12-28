@@ -4,6 +4,7 @@ import {createRoot} from 'react-dom/client'
 import {Icon,displayName} from './shared'
 import {Flow, Inspector} from './flow'
 import {StoreBrowser} from './browser'
+import {Learning} from './learning'
 
 function getSession(customer,reset=false){
  const key='memory-demo-'+customer
@@ -102,7 +103,8 @@ function App(){
  const state=last?.trace.find(e=>e.store==='session'&&e.op==='write')?.data
  const active=orders.find(o=>o.number===state?.active)
  const choice=orderChoice(last,orders)
- const suggestions=choice?[]:state?.pending?['Confirm','No']:active?.status==='Preparing'?['Cancel it.','Is it delayed?']:
+ const suggestions=choice?[]:state?.pending?.offer?['Add '+state.pending.offer,'Confirm','No']:
+   state?.pending?['Confirm','No']:active?.status==='Preparing'?['Cancel it.','Is it delayed?']:
    orders.some(o=>o.status==='Cancelled')?['Reorder what I cancelled for my usual delivery time.','What did I cancel?']:
    ['I prefer evening delivery. Is #501 late?','What is my membership tier?']
  return <>
@@ -152,7 +154,8 @@ function App(){
     </form>
    </section>
    <Inspector turn={current} index={index} name={name} tech={tech} model={model}/>
-   {store&&<StoreBrowser store={store} onClose={()=>setStore(null)} session={session} customer={customer} refreshKey={last?.answer}/>}
+   {store==='learning'?<Learning customer={customer} onClose={()=>setStore(null)} openStore={setStore}/>:
+    store&&<StoreBrowser store={store} onClose={()=>setStore(null)} session={session} customer={customer} refreshKey={last?.answer}/>}
   </main>
  </>
 }

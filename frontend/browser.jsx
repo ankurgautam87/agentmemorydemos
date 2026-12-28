@@ -1,5 +1,6 @@
 import React,{useState,useEffect,useRef} from 'react'
 import {Icon,stores,storeName,storeIcon,isService,displayName} from './shared'
+import {evidenceText} from './learning'
 
 const time=value=>new Date(value).toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})
 const detailNames={semantic:'Learned facts and preferences',session:'Unexpired Redis sessions',episodic:'Completed conversations across sessions',customers:'Registered demo accounts and delivery addresses',orders:'Current order records',skills:'Shared by every agent and customer'}
@@ -34,9 +35,9 @@ function Record({store,row,active}){
  const name=displayName(row.customer)
  let title,meta,detail
  if(store==='semantic'){
-    title=displayName(row.field)+' → '+row.value
-    meta='Updated '+time(row.changed)
-    detail='Source request · '+row.source
+    title=row.evidence?displayName(row.evidence.base)+' → '+row.value:displayName(row.field)+' → '+row.value
+    meta=(row.evidence?'Inferred by learner':'Explicitly stated')+' · '+time(row.changed)
+    detail=row.evidence?evidenceText(row.evidence):'Source request · '+row.source
  }else if(store==='session'){
     title='Session '+row.session.slice(0,6)+(active?' · Current':'')
     const s=row.state

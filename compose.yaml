@@ -38,6 +38,13 @@ services:
   agent3:
     <<: *worker
     environment: { <<: *store, AGENT_ID: "3" }
+  learner:
+    build: { context: ., target: worker }
+    env_file: [.env.local]
+    environment: *store
+    command: ["python", "-u", "learner.py"]
+    depends_on:
+      agent1: { condition: service_healthy }
   proxy:
     build: { context: ., target: proxy }
     ports: ["127.0.0.1:8787:8080"]

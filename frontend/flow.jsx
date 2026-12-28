@@ -114,6 +114,9 @@ export function Flow({turn,index,name,session,openStore,tech,toggleTech}){
     {turn&&<span className="flow-context">{name} · Turn {index+1}</span>}
     <div className="legend"><span>Read</span><span>Write</span></div>
     <div className="playback">
+      <button type="button" className="control learner-btn" title="Background learning agent" onClick={()=>openStore('learning')}>
+        <Icon name="agent" size={16}/><span>Learner</span>
+      </button>
       <button type="button" className="control tech-switch" title="Tools and technology"
         aria-pressed={tech} aria-controls="inspector" onClick={toggleTech}>
         <Icon name="code" size={16}/><span>{tech?'Hide tech':'Show tech'}</span>
@@ -185,6 +188,7 @@ function Technology({turn,model}){
    ['Routing','NGINX · round robin'],
    ['Workers','3 × Python · FastAPI · Uvicorn'],
    ['Agent','OpenAI Agents SDK · Responses API'],
+   ['Learner','Scheduled Python process · OpenAI Agents SDK'],
    ['Model',turn?.model||model||'Connecting…'],
    ['Streaming','NDJSON · POST /api/chat'],
    ...stores.map(([id,title,source])=>[title,source+({episodic:' · episodes',semantic:' · profile',customers:' · customers',orders:' · orders'}[id]||'')])

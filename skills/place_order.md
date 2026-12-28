@@ -1,1 +1,2 @@
 Resolve the item, quantity and delivery window. Prefer the saved window unless overridden. Use the registered home address by default or the work address if requested. Show the full delivery address, item, quantity and time window in the draft and request confirmation. Only report success with a confirmed new order number.
+Keep explicitly requested products together in one draft. An inferred pairing is an optional suggestion. Add the companion only after an explicit request, then confirm the revised draft.

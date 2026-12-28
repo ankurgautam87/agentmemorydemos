@@ -49,3 +49,17 @@ CREATE TABLE IF NOT EXISTS customers (
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS ship_to text;
 -- NULL identifies turns saved before SDK tool tracking was added.
 ALTER TABLE episodes ADD COLUMN IF NOT EXISTS tools jsonb;
+-- Only inferred rows carry evidence. Explicit fields are never modified by the learner.
+ALTER TABLE profile ADD COLUMN IF NOT EXISTS evidence jsonb;
+CREATE TABLE IF NOT EXISTS learning_reviews (
+    owner text NOT NULL,
+    through_seq bigint NOT NULL,
+    reviewed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    report jsonb NOT NULL,
+    PRIMARY KEY(owner,through_seq)
+);
+CREATE TABLE IF NOT EXISTS learning_clock (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    seconds int NOT NULL,
+    last_scan timestamptz NOT NULL DEFAULT clock_timestamp()
+);

@@ -386,3 +386,23 @@ body:has(dialog[open]){overflow:hidden}
  .tech-on .flow-message code{display:none}
  .tech-on .destination{gap:4px}
 }
+.learner{width:min(680px,95vw)}
+.learning-route{display:flex;align-items:center;justify-content:center;gap:10px;padding:10px 15px;color:#7285a5;font-size:13px}
+.learning-route button,.learning-route strong{font-weight:570;padding:7px 11px;border:1px solid #dae2f3;background:#f7f9ff;color:#364ba6;border-radius:8px;line-height:1.35}
+.learning-route button:hover{border-color:#7991de}
+.learning-route strong{background:#e5f6f2;color:#126c5f;border-color:#cfeee6;text-align:center}
+.learn-rule,.pending-review{font-size:13px;padding:8px 22px 16px;color:var(--muted)}
+.pending-review{padding:0 0 9px;color:#3449b2}
+.learner .records{border-top:1px solid var(--line)}
+@media(max-width:740px){
+ .flow-title .flow-context{display:none}
+ .flow-title .learner-btn span{display:inline}
+}
+@media(max-width:560px){
+ .flow-title .learner-btn svg,.flow-title .legend{display:none}
+ .flow-title .learner-btn{padding:0 6px}
+ .flow-title .playback{margin-left:auto}
+ .learning-route{gap:3px;font-size:11px;padding:6px 12px}
+ .learning-route button,.learning-route strong{padding:6px 4px}
+ .learn-rule{font-size:12px;padding-inline:13px}
+}

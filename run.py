@@ -97,6 +97,7 @@ def run():
             launch(f"agent{i}",sys.executable,"-m","uvicorn","api:app","--host","127.0.0.1",
                    "--port",str(BASE+i),"--no-access-log",AGENT_ID=str(i))
         wait_until(lambda: all(ready(BASE+i) for i in (1,2,3)))
+        launch("learner",sys.executable,"-u","learner.py")
         launch("proxy",NGINX,"-p",str(DATA)+"/","-e","stderr","-c",DATA/"nginx.conf")
         wait_until(lambda: ready(PORT))
         print(f"Agentic Memory ready at http://127.0.0.1:{PORT} · Ctrl+C to stop",flush=True)

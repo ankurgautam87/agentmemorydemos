@@ -55,7 +55,7 @@ function Connections({board,agent,event,step,playing,paused}){
  if(!lines)return null
  const learning=agent==='learner'
  const route=!learning&&agent&&lines.in[agent-1]
- const path=agent&&event?(learning?lines.learner[event.store]:lines.from[agent-1]+lines.dest[event.store]):null
+ const path=agent&&event&&lines.dest[event.store]?(learning?lines.learner[event.store]:lines.from[agent-1]+lines.dest[event.store]):null
  return <svg className={'links'+(paused?' frozen':'')} aria-hidden="true">
    <g opacity={learning?.25:1}>
    {lines.customer&&<path d={lines.customer} className={agent&&!learning?'connected':''}/>}
@@ -117,7 +117,7 @@ export function Flow({turn,index,name,session,openStore,tech,toggleTech,learner,
  }
  const seek=i=>{setStep(i);setPaused(true);setManual(true)}
  const total=trace.length
- const stage=finished?(restored&&!manual?'Saved':'Complete'):paused?'Paused':turn?.pending&&!manual?'Live':'Playback'
+ const stage=finished?(turn?.blocked?'Blocked':restored&&!manual?'Saved':'Complete'):paused?'Paused':turn?.pending&&!manual?'Live':'Playback'
  return <section className={'panel flow'+(tech?' tech-on':'')} aria-label="Request flow">
   <div className="flow-title">
     <h2>{learning?'Learning flow':'Request flow'}</h2>
@@ -204,6 +204,7 @@ function Technology({turn,model}){
    ['Routing','NGINX · round robin'],
    ['Workers','3 × Python · FastAPI · Uvicorn'],
    ['Agent','OpenAI Agents SDK · Responses API'],
+   ['Guardrails','Input and output · Local rules + OpenAI role and language checks'],
    ['Vector search','sqlite-vec · Manhattan distance (L1) · 3 nearest per store'],
    ['Embeddings','Local CPU · Model2Vec Potion Base 8M · 256 dimensions'],
    ['Learner','Scheduled Python process · OpenAI Agents SDK'],
@@ -251,7 +252,7 @@ export function Inspector({turn,index,name,tech,model}){
     </details>)}
    </div>}
    <div className="foot">{tech?(turn?.calls?turn.calls+' model call'+(turn.calls===1?'':'s')+' · ':'')+'Hide tech to inspect reads and writes':
-     !turn?'Select a reply to inspect its operations.':turn.error?'Only completed operations appear here.':
+     !turn?'Select a reply to inspect its operations.':turn.blocked?'Blocked · This turn stays out of memory':turn.error?'Only completed operations appear here.':
      turn.pending?'Waiting for the next operation…':
      (turn.calls+' model call'+(turn.calls===1?'':'s')+' · '+(turn.replay?'Replayed result':'Expand an operation to see the data'))}</div>
  </aside>

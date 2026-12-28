@@ -21,7 +21,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY setup_embeddings.py ./
 RUN python setup_embeddings.py
-COPY api.py store.py customer_service.py assistant.py learner.py rag.py schema.sql ./
+COPY api.py store.py customer_service.py assistant.py guardrails.py learner.py rag.py schema.sql ./
 COPY skills/ skills/
 RUN mkdir -p /vectors && chown 10001:10001 /vectors
 USER 10001

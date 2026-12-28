@@ -21,6 +21,7 @@ load_dotenv(ROOT / ".env.local")
 from assistant import MODEL, respond
 from learner import Settings, learning_status, run_now, save_settings
 import rag
+import guardrails
 
 AGENT = int(os.environ.get("AGENT_ID",1))
 PUBLIC_FIELDS = """request::text, agent, question, answer, trace, model, calls, tools, created::text"""
@@ -145,16 +146,32 @@ async def process(owner,t,emit):
                     prior.pop("session")
                     emit(dict(type="replay",**prior))
                 return
-            provision(db,owner.split(":",1)[0])
-            seed(db,owner)
             m=Memory(db,owner,t,emit)
-            m.load()
+            def decline(check,stage,calls):
+                db.rollback()
+                # Rejected turns live only in this tab. No new episode, session
+                # state, profile edit or pending order change is committed.
+                emit(dict(type="done",blocked=stage,answer=check.reply(stage),calls=calls,
+                          question="Message withheld" if stage=="input" else t.message,
+                          ms=round((time.monotonic()-start)*1000)))
             async with asyncio.timeout(90):
+                incoming=await guardrails.check(MODEL,"input",t.message)
+                incoming.record(m,"input")
+                if not incoming.allowed:
+                    return decline(incoming,"input",incoming.calls)
+                provision(db,owner.split(":",1)[0])
+                seed(db,owner)
+                m.load()
                 events,m.retrieved=await rag.run(owner,rag.documents(db,owner),t.message)
                 for event in events:
                     m.events.append(event)
                     emit(dict(type="event",event=event))
                 answer,calls=await respond(m)
+                outgoing=await guardrails.check(MODEL,"output",answer,guardrails.proposed_values(m))
+                outgoing.record(m,"output")
+                calls+=incoming.calls+outgoing.calls
+                if not outgoing.allowed:
+                    return decline(outgoing,"output",calls)
             m.save(AGENT,answer,MODEL,calls)
             # The order and conversation have committed. A vector outage cannot undo them.
             events,_=await rag.run(owner,rag.documents(db,owner))

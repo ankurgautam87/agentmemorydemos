@@ -20,7 +20,9 @@ def main():
         assert lines[0]["type"]=="start"
         workers.append(lines[0]["agent"])
         assert lines[-1]["type"]=="done", lines[-1]
+        assert not lines[-1].get("blocked"), lines[-1]
         events=[l["event"] for l in lines if l["type"]=="event"]
+        assert [e["data"]["stage"] for e in events if e["op"]=="check"]==["input","output"]
         tools=[l["name"] for l in lines if l["type"]=="tool"]
         assert history()["turns"][-1]["tools"]==tools
         assert all(e["tool"] in tools for e in events if "tool" in e)
@@ -45,7 +47,7 @@ def main():
     session=uid()
     assert history()["turns"]==[]
     d,_=send("Please reorder the last item I cancelled for my usual delivery time to my work address.")
-    assert d[0]["data"]=={}
+    assert next(e["data"] for e in d if e["store"]=="session" and e["op"]=="read")=={}
     assert any(e["store"]=="episodic" and e["op"]=="read" and e["data"] for e in d)
     draft=next(e for e in d if e["store"]=="session" and e["op"]=="write")["data"]["pending"]
     assert {e["store"] for e in d if e["op"]=="read" and isinstance(e["data"],dict)

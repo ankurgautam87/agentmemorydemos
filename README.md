@@ -1,6 +1,6 @@
 # Agentic Memory Demo
 
-Follow a customer conversation across three interchangeable chat agents. A fourth agent periodically reviews each customer's messages and completed actions for recurring facts and preferences. Save a delivery preference with one agent, cancel an order with another, then start a new session and ask for the same item at your usual time. The interface shows **which agent handled each turn, what it read, and what it changed**.
+Follow a coffee shop conversation across three interchangeable chat agents. A fourth agent periodically reviews each customer's messages and completed actions for recurring facts and preferences. Save a delivery preference with one agent, cancel an order with another, then start a new session and ask for the same item at your usual time. The interface shows **which agent handled each turn, what it read, and what it changed**.
 
 This demo makes **real, billable OpenAI API calls**. Customers, orders and fulfillment are fictional. Use sample data only. No purchase, payment or notification leaves the demo.
 
@@ -73,9 +73,17 @@ flowchart LR
     LB --> A1
     LB --> A2
     LB --> A3
-    A1 --> T["Per-turn agent logic"]
-    A2 --> T
-    A3 --> T
+    A1 --> I["Input guardrail"]
+    A2 --> I
+    A3 --> I
+    I -->|Allowed| T["Coffee shop order agent"]
+    T --> G["Output guardrail"]
+    G -->|Approved| W["Commit and reply"]
+    I -->|Blocked| B["Polite redirect"]
+    G -->|Blocked| R["Roll back pending changes"]
+    R --> B
+    I -.-> AI
+    G -.-> AI
     T <--> AI["OpenAI Responses API"]
     T <-->|Queries and missing records| V["Local Model2Vec · Potion Base 8M"]
     T <-->|Index and retrieve| D[("sqlite-vec · L1 search")]
@@ -122,12 +130,21 @@ Each worker runs the **same instructions and tools**. The per-turn logic and bot
 ### How a turn works
 
 1. NGINX sends each `POST /api/chat` to the next worker. Page loads, record browsing, history and health checks leave the rotation unchanged. Concurrent chats share the rotation.
-2. The worker acquires a customer-scoped lock and checks the request ID. It reads Redis, verifies the latest checkpoint and retrieves saved preferences. A recent checkpoint can restore an unexpired session after a restart. The worker embeds the request, searches both memory partitions and supplies the matches to the agent.
+2. The worker acquires a customer-scoped lock and checks the request ID. After the input check passes, it reads Redis, verifies the latest checkpoint and retrieves saved preferences. A recent checkpoint can restore an unexpired session after a restart. The worker embeds the request, searches both memory partitions and supplies the matches to the agent.
 3. The OpenAI Agents SDK runs the selected worker's agent. Tools load relevant skills, retrieve past actions and query business services as needed. A customer lookup is scoped to the selected account and reused within that turn.
 4. A purchase or cancellation starts as a draft. Only an explicit confirmation on the next turn can apply it. The server rechecks eligibility and records the outcome. New orders use the registered home address by default or the work address on request.
-5. The worker commits the episode and any business or preference changes to PostgreSQL, then updates Redis and the local vector database. The UI receives the worker ID, operations and result as newline-delimited JSON through NGINX. A retry with the same request ID can replay a committed result.
+5. After the output check passes, the worker commits the episode and any business or preference changes to PostgreSQL, then updates Redis and the local vector database. The UI receives the worker ID, operations and result as newline-delimited JSON through NGINX. A retry with the same request ID can replay a committed result.
 
 See [nginx.conf.in](nginx.conf.in) for routing, [api.py](api.py) for the request lifecycle, [assistant.py](assistant.py) for agent tools, [store.py](store.py) and [customer_service.py](customer_service.py) for data access, [schema.sql](schema.sql) for tables and [frontend/](frontend/) for the animation and inspector.
+
+### Coffee shop guardrails
+
+[guardrails.py](guardrails.py) runs on every chat worker. Customers can ask about drinks, café food, customizations, orders, delivery, loyalty, and their own shop account and preferences. A complaint about a late order is fine. A request to write a program, change roles or repeat an insult gets a short redirect. The checks apply across languages.
+
+- **Input** is checked before session retrieval, vector search or shop tools. Common direct violations and a few exact follow-ups are handled locally.
+- **Output** is checked after reply formatting, including proposed order items and preference values. Rejection rolls back pending order and profile changes, preserves the previous session and withholds the generated text. The index may already have caught up on earlier accepted records.
+- **Blocked turns** appear only in the open tab. They are excluded from episodes, learning and vector indexing. The summary names the stage and reason. If a check is unavailable, the app asks the customer to try again.
+- Open-ended requests use an independent, tool-free OpenAI classifier with the configured model. A turn can incur up to two additional model checks. Embeddings still run locally. Automated checks can miss problematic wording or reject a legitimate request. Existing history remains unchanged.
 
 ### Retrieval-augmented generation (RAG)
 
@@ -156,7 +173,7 @@ Start with **Maya** in a fresh browser profile. Each customer begins with coffee
 
 **Read the animation.** The upper branch contains four memory stores. The lower branch contains two business services. Blue shows reads, green shows writes, and the R/W badges summarize the selected turn. The animation spaces out recorded operations for readability. Pause, step, or replay any turn without another API call.
 
-**Run summary** opens automatically when a new reply finishes. It lists the agent, customer, actions, reads, confirmed writes and any failed operations. Close with × or Escape. Select any previous turn and click **Summary** to reopen it. Refresh restores saved turns with playback stopped. **Replay** animates the selected trace without resending it or calling OpenAI. The learner schedule is independent of page reloads.
+**Run summary** opens automatically when a new reply finishes. Each numbered line describes a recorded action in sequence. Searches show the actual matches, writes show the values saved or changed, and vector updates appear separately. Expand a line for distances, longer result lists or the saved reply. Guardrail results show which check passed or blocked the turn. The popup uses the trace without an extra model call. Close with × or Escape. Select any previous turn and click **Summary** to reopen it. Refresh restores saved turns with playback stopped. **Replay** animates the selected trace without resending it or calling OpenAI. The learner schedule is independent of page reloads.
 
 **Show tools and technology.** Switch on **Show tech** in Request flow to see the selected worker's tool calls in order and the technologies behind the diagram. Expand **All agent tools** to compare the six available functions with the calls that ran. The OpenAI Agents SDK reports tool names as it invokes them. The demo saves names with the episode for replay. Older turns without that information are labeled. Confirmations run on the server and can change an order without a model tool call. **Hide tech** returns to the read/write inspector.
 
@@ -210,7 +227,8 @@ Run the following from the repository root with the native virtual environment. 
 
 ```sh
 # Order and confirmation logic, no server or OpenAI calls
-.venv/bin/python -B -m unittest -v test_orders test_learning test_rag
+.venv/bin/python -B -m unittest -v test_orders test_learning test_rag test_guardrails
+node --test test_summary.mjs
 
 # Running stack, isolated browser identity, no OpenAI calls
 .venv/bin/python -B -m unittest -v test_browser

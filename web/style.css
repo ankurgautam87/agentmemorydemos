@@ -68,6 +68,8 @@ strong{font-weight:620}
 .read{color:#214fb3;background:#e8f1ff}
 .write{color:#046c50;background:#dff7ed}
 .error{color:#a43132;background:#fde7e4}
+.check,.action-number.review{color:#565088;background:#eeeafb}
+.block{color:#a43132;background:#fde7e4}
 pre{background:#f5f7fb;border-radius:8px;font:12px/1.55 ui-monospace,SFMono-Regular,monospace;color:#253553;padding:12px;margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
 .foot{padding:15px 20px;border-top:1px solid var(--line)}
 .choices{padding:12px 7px 0;max-width:435px}
@@ -446,18 +448,17 @@ body:has(dialog[open]){overflow:hidden}
 .summary-header{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 16px;background:#f1f4ff;border-bottom:1px solid #dce3f6}
 .summary-header p{font-size:12px;color:#425498}
 .summary-body{overflow:auto;overscroll-behavior:contain;padding:0 16px;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
-.summary-body section{padding:11px 0}
-.summary-body section+section{border-top:1px solid var(--line)}
-.summary-body h3{margin:0 0 6px;letter-spacing:0;font-size:13px;display:flex;gap:6px;align-items:center}
-.summary-body ul{padding-left:16px;margin:0}
-.summary-body li::marker{color:#6c70ca}
-.summary-body dl,.summary-body dd{margin:0}
-.summary-body dl>div{display:grid;grid-template-columns:30% 1fr;gap:9px}
-.summary-body dl>div+div{margin-top:5px}
-.summary-body dt,.audit-note{font-size:12px;color:#556481}
-.audit-note{margin-bottom:12px}
-.review-source{font-size:12px;color:#556481;margin:0 0 10px}
-.review-source summary{cursor:pointer;color:var(--primary)}
+.run-actions{list-style:none;padding:0;margin:0}
+.run-actions>li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:9px;padding:10px 0}
+.run-actions>li+li{border-top:1px solid var(--line)}
+.run-actions .action-number{display:grid;place-items:center;height:22px;font-size:11px;font-weight:650;border-radius:50%;font-variant-numeric:tabular-nums}
+.run-actions p{padding-top:1px}
+.run-actions strong{color:#283e78;font-weight:650}
+.run-actions ul{list-style:none;margin:5px 0 0;padding:0 0 0 9px;border-left:2px solid #dbe3fb;color:#3f4e69;font-size:12px}
+.run-actions ul li+li{margin-top:5px}
+.run-actions details{margin:4px 0 0;font-size:12px}
+.run-actions summary{color:var(--primary);cursor:pointer}
+.summary-body>p{padding-block:10px}
 .match-list{padding-top:6px}
 .match-list p{margin-top:5px;overflow-wrap:anywhere}
 .match-list b{color:#3948c3;font-variant-numeric:tabular-nums}

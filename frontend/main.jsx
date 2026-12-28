@@ -124,13 +124,17 @@ function App(){
      }
      if(turn.pending)throw Error('Connection interrupted. Retry to recover this request.')
      if(!turn.replay)setSummary({name,turn,index:before.length})
-     try{setOrders((await load()).orders)}catch{setWarning('Refresh to update the order list.')}
+     if(!turn.blocked){
+       try{setOrders((await load()).orders)}catch{setWarning('Refresh to update the order list.')}
+     }
    }catch(err){turn={...turn,error:err.message,pending:false};refresh()}
    finally{setBusy(false);sending.current=false;if(!document.querySelector('dialog[open]'))input.current?.focus({preventScroll:true})}
  }
- const state=last?.trace.find(e=>e.store==='session'&&e.op==='write')?.data
+ // A refused message leaves the last accepted draft or order selection intact.
+ const accepted=turns.findLast(t=>!t.blocked&&!t.pending&&!t.error)
+ const state=accepted?.trace.find(e=>e.store==='session'&&e.op==='write')?.data
  const active=orders.find(o=>o.number===state?.active)
- const choice=orderChoice(last,orders)
+ const choice=busy?null:orderChoice(accepted,orders)
  const retryMessage=retryDraft(turns)
  const suggestions=state?.pending?.offer?['Add '+state.pending.offer,'Skip add-on','Cancel draft']:
    state?.pending?['Confirm','Cancel draft']:choice?[]:retryMessage?['Rebuild draft without add-on']:active?.status==='Preparing'?['Cancel it.','Is it delayed?']:
@@ -150,19 +154,19 @@ function App(){
       tech={tech} toggleTech={toggleTech} learner={learner} toggleLearning={toggleLearning}
       showSummary={()=>setSummary(learning?{name,review}:{name,turn:current,index})}/>
    <section className="panel chat">
-    <div className="panel-header"><h2>Customer support</h2><span className="session-id">Session {session.slice(0,6)}</span></div>
+    <div className="panel-header"><h2>Coffee shop orders</h2><span className="session-id">Session {session.slice(0,6)}</span></div>
     {warning&&<div role="alert">{warning}</div>}
     <div ref={box} className="thread" aria-live="polite">
      {!turns.length&&!loading&&!warning&&<div className="empty">
        <span className="heroicon"><Icon name="chat" size={25}/></span>
        <h3>How can I help, {name}?</h3>
-       <p>Check your account, save a preference or track an order.</p>
+       <p>Order a drink or snack, save a preference or track a delivery.</p>
        <div className="order-list">{orders.slice(0,3).map(o=><button className="order" key={o.number} disabled={blocked} onClick={()=>send('What is the current status of order #'+o.number+'?')}>
         <Icon name="orders"/><span>#{o.number} · {o.item}</span><span className={o.late_minutes?'late':''}>{o.late_minutes?o.late_minutes+' min late':o.status}</span><Icon name="chevron" size={15}/>
        </button>)}</div>
      </div>}
      {turns.map((t,i)=><article className={index===i?'selected':''} key={t.request}>
-      <div className="message">{t.question}</div>
+      <div className="message">{t.pending&&!t.trace.some(e=>e.op==='check')?'Checking message…':t.question}</div>
       <button className="inspect-turn" aria-label={'Inspect turn '+(i+1)} aria-pressed={!learning&&index===i} onClick={()=>{setSummary(null);setLearning(false);setIndex(i);window.scrollTo(0,0)}}>
        <Icon name="agent" size={17}/>{t.agent?'Agent '+t.agent:'Routing…'}<span>· Turn {i+1}</span>
        <span className="inspect-text">{index===i?'':'Inspect'}</span>
@@ -178,7 +182,7 @@ function App(){
     <form onSubmit={e=>{e.preventDefault();send(draft)}}>
       <div className={'suggestions'+(state?.pending?' draft-actions':'')}>{!busy&&suggestions.map(s=><button key={s} type="button" disabled={blocked} onClick={()=>send(s==='Rebuild draft without add-on'?retryMessage:s)}>{s}</button>)}</div>
       <div className="composer">
-       <textarea ref={input} rows="2" aria-label="Message" maxLength={1500} value={draft} placeholder="Ask about your account or an order…" onChange={e=>setDraft(e.target.value)}
+       <textarea ref={input} rows="2" aria-label="Message" maxLength={1500} value={draft} placeholder="Ask about a café item or an order…" onChange={e=>setDraft(e.target.value)}
          onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send(draft)}}}/>
        <button className="send" disabled={blocked||!draft.trim()} aria-label="Send"><Icon name="send" size={20}/></button>
       </div>

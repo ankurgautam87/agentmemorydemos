@@ -36,7 +36,7 @@ export const stores=[...memoryStores,...services]
 export const isService=id=>services.some(([key])=>key===id)
 export const storeIcon=id=>id==='skills'||isService(id)?id:'database'
 
-export const storeName=id=>stores.find(s=>s[0]===id)?.[1]||id
+export const storeName=id=>id==='guardrails'?'Guardrails':stores.find(s=>s[0]===id)?.[1]||id
 export const displayName=id=>id.charAt(0).toUpperCase()+id.slice(1)
 export function describe(e){
  const d=e.data

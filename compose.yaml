@@ -1,0 +1,49 @@
+name: agentic-memory
+x-worker: &worker
+  build: { context: ., target: worker }
+  env_file: [.env.local]
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+    interval: 5s
+    timeout: 4s
+    retries: 15
+x-store: &store
+  DATABASE_URL: postgresql://demo:localdemo@postgres:5432/demo
+  REDIS_URL: redis://redis:6379/0
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: demo, POSTGRES_PASSWORD: localdemo, POSTGRES_DB: demo }
+    volumes: ["orders:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "demo"]
+      interval: 3s
+      retries: 20
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server","--save","","--appendonly","no"]
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 3s
+      retries: 20
+  agent1:
+    <<: *worker
+    environment: { <<: *store, AGENT_ID: "1" }
+  agent2:
+    <<: *worker
+    environment: { <<: *store, AGENT_ID: "2" }
+  agent3:
+    <<: *worker
+    environment: { <<: *store, AGENT_ID: "3" }
+  proxy:
+    build: { context: ., target: proxy }
+    ports: ["127.0.0.1:8787:8080"]
+    depends_on:
+      agent1: { condition: service_healthy }
+      agent2: { condition: service_healthy }
+      agent3: { condition: service_healthy }
+volumes:
+  orders:

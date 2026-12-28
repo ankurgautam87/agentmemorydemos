@@ -1,0 +1,11 @@
+.env*
+.venv/
+.data/
+.runtime/
+node_modules/
+__pycache__/
+*.pyc
+*.log
+.DS_Store
+.git/
+web/app.js

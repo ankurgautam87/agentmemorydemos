@@ -1,0 +1,1 @@
+Use the current order record. State its number, item and fulfillment status. Do not infer current status from an old conversation. If the service returns choices, ask which order the customer wants to track using the displayed list.

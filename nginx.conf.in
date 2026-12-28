@@ -1,0 +1,32 @@
+worker_processes 1;
+daemon off;
+error_log stderr warn;
+pid logs/nginx.pid;
+events { worker_connections 256; }
+http {
+    access_log off;
+    types { text/html html; text/css css; application/javascript js; image/svg+xml svg; }
+    default_type application/octet-stream;
+    upstream agents {
+        server @AGENT1@;
+        server @AGENT2@;
+        server @AGENT3@;
+    }
+    server {
+        listen @LISTEN@;
+        server_name localhost 127.0.0.1;
+        root "@ROOT@";
+        client_max_body_size 12k;
+        add_header X-Content-Type-Options nosniff;
+        add_header Content-Security-Policy "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+        proxy_set_header Host $http_host;
+        proxy_read_timeout 110s;
+        proxy_buffering off;
+        proxy_next_upstream off;
+        location = /api/chat { proxy_pass http://agents; }
+        location = /api/history { proxy_pass http://@AGENT1@; }
+        location /api/stores/ { proxy_pass http://@AGENT1@; }
+        location = /health { proxy_pass http://@AGENT1@; }
+        location / { index index.html; }
+    }
+}

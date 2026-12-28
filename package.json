@@ -1,0 +1,9 @@
+{
+  "name": "agentic-memory",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "build": "esbuild frontend/main.jsx --bundle --minify --outfile=web/app.js" },
+  "dependencies": {"react": "19.2.4", "react-dom": "19.2.4"},
+  "devDependencies": {"esbuild":"0.27.3"},
+  "optionalDependencies": {"@embedded-postgres/darwin-arm64":"17.12.0-beta.19"}
+}

@@ -1,0 +1,51 @@
+CREATE TABLE IF NOT EXISTS orders (
+    owner text NOT NULL,
+    number int NOT NULL,
+    item text NOT NULL,
+    quantity int NOT NULL CHECK(quantity > 0),
+    delivery text NOT NULL,
+    status text NOT NULL,
+    late_minutes int NOT NULL DEFAULT 0,
+    PRIMARY KEY (owner, number)
+);
+CREATE TABLE IF NOT EXISTS profile (
+    owner text NOT NULL,
+    field text NOT NULL,
+    value text NOT NULL,
+    source uuid NOT NULL,
+    changed timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (owner, field)
+);
+CREATE TABLE IF NOT EXISTS episodes (
+    seq bigserial PRIMARY KEY,
+    owner text NOT NULL,
+    session uuid NOT NULL,
+    request uuid NOT NULL,
+    agent int NOT NULL,
+    question text NOT NULL,
+    answer text NOT NULL,
+    actions jsonb NOT NULL,
+    trace jsonb NOT NULL,
+    state jsonb NOT NULL,
+    model text NOT NULL,
+    calls int NOT NULL,
+    created timestamptz NOT NULL DEFAULT clock_timestamp(),
+    UNIQUE(owner, request)
+);
+CREATE INDEX IF NOT EXISTS customer_history ON episodes(owner,seq DESC);
+CREATE INDEX IF NOT EXISTS session_log ON episodes(owner,session,seq DESC);
+
+CREATE TABLE IF NOT EXISTS customers (
+    owner text PRIMARY KEY,
+    customer_id text NOT NULL,
+    registered_name text NOT NULL,
+    email text NOT NULL,
+    phone text NOT NULL,
+    home_address text NOT NULL,
+    work_address text NOT NULL,
+    membership_tier text NOT NULL,
+    account_status text NOT NULL
+);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS ship_to text;
+-- NULL identifies turns saved before SDK tool tracking was added.
+ALTER TABLE episodes ADD COLUMN IF NOT EXISTS tools jsonb;

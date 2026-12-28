@@ -1,0 +1,1 @@
+If the service returns choices, ask which order to check using the displayed list. Report the latest delay in minutes from the order service. If cancelled or delivered, report that state instead. Never invent a cause or exact arrival time.
